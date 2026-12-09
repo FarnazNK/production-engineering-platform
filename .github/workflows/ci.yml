@@ -31,7 +31,7 @@ jobs:
           docker build --build-arg VERSION="$GITHUB_SHA" -t factory-test .
           docker run -d --rm --name factory-test -p 127.0.0.1:8080:8080 factory-test
           trap 'docker stop factory-test' EXIT
-          curl --retry 10 --retry-connrefused --retry-delay 1 --fail http://localhost:8080/api/v1/ping
+          curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/api/v1/ping
       - name: Scan test image
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
         with:
@@ -62,7 +62,7 @@ jobs:
           docker build --build-arg VERSION="$GITHUB_SHA" -t factory-release .
           docker run -d --rm --name release-test -p 127.0.0.1:8080:8080 factory-release
           trap 'docker stop release-test' EXIT
-          curl --retry 10 --retry-connrefused --retry-delay 1 --fail http://localhost:8080/api/v1/ping
+          curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/api/v1/ping
       - name: Scan release image
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
         with:
