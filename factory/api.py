@@ -3,6 +3,7 @@ import os
 import time
 
 from fastapi import FastAPI, Request, Response
+from fastapi.responses import HTMLResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
 
 
@@ -45,6 +46,19 @@ def create_app() -> FastAPI:
     @app.get("/api/v1/ping")
     def ping():
         return {"status": "ok", "version": os.getenv("APP_VERSION", "dev")}
+
+    @app.get("/ui", response_class=HTMLResponse, include_in_schema=False)
+    def ui():
+        return HTMLResponse(
+            """<!doctype html><html lang="en"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Production Engineering Platform</title></head>
+            <body><main><h1>Production Engineering Platform</h1>
+            <p data-testid="service-status"><span>Operational</span></p>
+            <p>Reference workload is responding. This does not indicate cluster-wide health.</p>
+            </main></body></html>""",
+            headers={"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'", "X-Content-Type-Options": "nosniff"},
+        )
 
     @app.get("/metrics", include_in_schema=False)
     def metrics():

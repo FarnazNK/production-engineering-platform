@@ -1,4 +1,10 @@
 **
 !requirements.txt
+!requirements-control.txt
 !factory/
 !factory/*.py
+!alembic.ini
+!migrations/
+!migrations/env.py
+!migrations/versions/
+!migrations/versions/*.py

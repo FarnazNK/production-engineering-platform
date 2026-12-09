@@ -1,0 +1,39 @@
+services:
+  database:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: factory
+      POSTGRES_DB: factory
+      POSTGRES_PASSWORD: ${FACTORY_DB_PASSWORD:?Generate a local password first}
+    volumes:
+      - factory-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U factory -d factory"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.control
+    environment:
+      FACTORY_DATABASE_URL: postgresql://factory:${FACTORY_DB_PASSWORD:?Required}@database:5432/factory
+    depends_on:
+      database: {condition: service_healthy}
+    command: ["alembic", "upgrade", "head"]
+  control:
+    build:
+      context: .
+      dockerfile: Dockerfile.control
+    environment:
+      FACTORY_DATABASE_URL: postgresql://factory:${FACTORY_DB_PASSWORD:?Required}@database:5432/factory
+      FACTORY_CONTROL_TOKEN: ${FACTORY_CONTROL_TOKEN:?Generate a local token first}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    ports: ["127.0.0.1:8081:8081"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  factory-data:

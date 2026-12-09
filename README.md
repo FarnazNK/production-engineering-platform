@@ -94,8 +94,15 @@ requirements*.txt        Dependency declarations
 
 The reference service is stateless and contains no privileged production operations. Keep it and its metrics endpoint on a restricted network; do not expose it to the public internet without authentication, TLS and appropriate gateway policies. No credentials belong in Git. See [SECURITY.md](SECURITY.md), [deployment instructions](docs/deployment.md) and [operations](docs/operations.md).
 
+## Local platform extensions
+
+- [PostgreSQL control plane](docs/data.md): versioned authenticated registration API, transactional idempotency and Alembic migrations.
+- [Gateway and load balancing](docs/gateway.md): Envoy Gateway / Kubernetes Gateway API reference manifests.
+- [Engineering automation](docs/agents.md): bounded read-only Prometheus triage and local Playwright browser verification.
+- Free local operation: Docker Compose, PostgreSQL, Kind and open-source components. No AWS resources or paid inference services are created.
+
 ## Implementation status
 
 The reference API, service generator and promotion logic have automated tests. CI, container builds and Kubernetes integration require execution in their target environments. No cloud resources or live production services are provisioned by this repository.
 
-AWS provisioning, browser automation, persistent idempotency, database migration workflows, API gateway, external load balancing, developer portal and production agents are future work described in the [roadmap](docs/roadmap.md).
+The local control plane, browser journey, deterministic triage agent and gateway manifests are implemented but require integration verification. AWS provisioning, autonomous AI agents, full developer portal, production TLS/authentication and externally routed canaries remain future work described in the [roadmap](docs/roadmap.md).
