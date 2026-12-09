@@ -1,37 +1,52 @@
 # Production Engineering Platform
 
-A Python-based software factory that standardizes service creation, automated testing, container builds, security scanning, release promotion, GitOps and production monitoring.
+A Python-first software factory for service creation, automated testing, secure container builds, release promotion, database migrations, traffic management and production reliability. The platform is designed for local, self-hosted operation without paid cloud infrastructure or external AI APIs.
+
+[![Factory CI](https://github.com/FarnazNK/production-engineering-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/FarnazNK/production-engineering-platform/actions/workflows/ci.yml)
 
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
     A[Service generator] --> B[GitHub pull request]
-    B --> C[CI and security checks]
-    C --> D[GHCR image digest]
-    D --> E[Staging]
+    B --> C[Tests and security checks]
+    C --> D[Immutable container image - GHCR]
+    D --> E[Kubernetes staging]
     E --> F[Reviewed promotion]
-    F --> G[Argo Rollouts]
+    F --> G[Argo CD and Argo Rollouts]
     G --> H[Production workload]
-    H --> I[Prometheus]
-    I --> J[Incident response]
+    U[Browser and clients] --> V[Envoy Gateway - staging]
+    V --> E
+    P[Playwright browser automation] --> U
+    H --> M[Prometheus]
+    M --> T[Read-only production triage]
+    T --> R[Operator incident response]
+    O[Authenticated local operator] --> K[FastAPI control plane]
+    K --> S[PostgreSQL - service registry and idempotency]
+    L[Alembic migrations] --> S
 ```
 
-## Components
+The reference workload and local control plane are separate services. Envoy Gateway manifests currently target staging; the production rollout configuration uses replica-weighted canaries rather than precise gateway traffic splitting.
 
-| Area | Implementation |
+## Implemented capabilities
+
+| Engineering area | Implementation |
 | --- | --- |
-| Reference workload | Python, FastAPI, Uvicorn, OpenAPI |
-| Developer tooling | CLI service generator and ownership metadata |
-| Testing | Pytest, smoke tests, promotion validation |
-| Build and delivery | GitHub Actions, Docker, GHCR |
-| Security | Non-root containers, restricted pod security, immutable image references, vulnerability checks |
-| Deployment | Kubernetes, Kustomize, Argo CD, Argo Rollouts |
-| Reliability | Request counters, error rates, latency histograms, canary analysis, alerts and operational runbooks |
+| Developer tooling | Python CLI, FastAPI service generator, tests, ownership metadata |
+| Application API | FastAPI, OpenAPI, versioned endpoints, health and readiness probes |
+| Control plane | Authenticated service registration, input validation, bounded database operations |
+| Data lifecycle | PostgreSQL, versioned Alembic migrations, transactional idempotency and concurrent request deduplication |
+| Browser engineering | Playwright Chromium journey, desktop and mobile screenshots, restricted network access |
+| CI/CD | GitHub Actions, dependency checks, Python tests, migration integration tests, container smoke tests |
+| Supply chain | Trivy vulnerability scanning, non-root images, immutable digest promotion, Dependabot |
+| Deployment | Kubernetes, Kustomize, Argo CD, Argo Rollouts, staging and production manifests |
+| Networking | Envoy Gateway, Gateway API HTTP routing, Kubernetes Services, NetworkPolicy |
+| Reliability | Prometheus counters and latency histograms, candidate-specific canary analysis, alert definitions |
+| Operations | Read-only metrics triage, deployment and incident runbooks, reviewed rollback procedure |
 
-## Local development
+## Quick start
 
-Python 3.13 is the target runtime.
+Requirements: Python 3.13, Git and Docker with Compose for the database-backed control plane. Kubernetes is optional for local development.
 
 ```bash
 git clone https://github.com/FarnazNK/production-engineering-platform.git
@@ -43,66 +58,127 @@ python -m pytest -q
 python -m uvicorn factory.api:app --host 127.0.0.1 --port 8080
 ```
 
-Open http://127.0.0.1:8080/docs for the API documentation.
+API documentation: http://127.0.0.1:8080/docs
+
+Reference interface: http://127.0.0.1:8080/ui
 
 | Endpoint | Purpose |
 | --- | --- |
-| /healthz | Liveness |
-| /readyz | Readiness of the stateless reference workload |
-| /api/v1/ping | Versioned reference endpoint |
-| /api/ping | Compatibility endpoint |
-| /metrics | Internal Prometheus telemetry |
+| GET /healthz | Liveness |
+| GET /readyz | Reference workload readiness |
+| GET /api/v1/ping | Versioned reference endpoint |
+| GET /api/ping | Compatibility endpoint |
+| GET /ui | Reference browser interface |
+| GET /metrics | Internal Prometheus telemetry |
 
-## Generate a service
+### Generate a service
 
 ```bash
 python -m factory.cli new-service orders-api --owner platform
 cd services/orders-api
+python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The generator creates a local FastAPI service, tests, dependency files, Dockerfile, service metadata and documentation. It does not create remote repositories or deploy services.
+The generator creates local service source, tests, dependency files, a Dockerfile and catalog metadata. It does not create remote repositories or deploy services.
+
+### Database-backed control plane
+
+From the repository root:
+
+```bash
+python scripts/local_secrets.py
+docker compose up --build
+```
+
+The control plane listens on localhost:8081. The migration container applies the database schema before startup. Service registration at POST /api/v1/services requires a bearer token and an Idempotency-Key header. Repeated requests with the same key and payload return the stored result; conflicting payloads are rejected. The database is not exposed on a host port.
+
+See [data lifecycle and control plane](docs/data.md) for configuration, migration and integration-test instructions.
+
+### Browser and production automation
+
+Run the reference workload on localhost:8080 before the browser journey:
+
+```bash
+python -m pip install -r requirements-browser.txt
+python -m playwright install chromium
+python -m agents.browser
+```
+
+The browser agent captures desktop and mobile screenshots. The production triage agent reads bounded Prometheus queries through a localhost endpoint:
+
+```bash
+python -m agents.production
+```
+
+These are deterministic automation agents, not autonomous LLM agents. Production triage provides recommendations without changing infrastructure. See [engineering automation](docs/agents.md).
 
 ## Release workflow
 
 1. Review changes through a pull request and run CI.
-2. Build, scan and publish a release image to GHCR.
-3. Promote its immutable digest into staging using `python scripts/promote.py staging IMAGE@sha256:DIGEST`.
-4. Verify actual staging health, smoke tests and monitoring evidence.
+2. Build, scan and publish a container image to GitHub Container Registry.
+3. Promote the immutable image digest into staging with `python scripts/promote.py staging IMAGE@sha256:DIGEST`.
+4. Verify staging health, smoke tests and monitoring evidence.
 5. Promote the same previously merged staging digest to production in a separate reviewed pull request.
-6. Reconcile production through Argo CD. Subsequent releases use 20% and 50% replica-weighted canaries with candidate-specific Prometheus analysis.
-7. Abort unhealthy releases and reconcile an approved recovery change in Git.
+6. Reconcile production through Argo CD. Subsequent releases use 20% and 50% replica-weighted canary steps and candidate-specific Prometheus analysis.
+7. Abort unhealthy rollouts and reconcile an approved recovery change in Git.
 
-The first release establishes a baseline. Exact traffic weighting requires a traffic router. The promotion utility validates desired state, not live health. Initial image digests must be configured before deployment.
+The first release establishes a baseline. The promotion utility validates desired state, not live health. Replace initial image placeholders before deployment.
 
-## Repository layout
+## Verification
+
+The [successful CI run](https://github.com/FarnazNK/production-engineering-platform/actions/runs/48235029301) for implementation commit `2a61031` passed:
+
+- Python dependency installation, consistency checks, automated tests and compilation.
+- PostgreSQL migrations and concurrent idempotency integration tests.
+- Playwright browser journey.
+- Reference container build and HTTP smoke test.
+- Trivy high/critical vulnerability gates for test and release images.
+- Kubernetes staging and production manifest rendering.
+- Release image publication to GHCR.
+
+These results establish CI verification for that revision. They do not certify every component or prove a live Kubernetes deployment, gateway integration, production rollback or recovery exercise. The promotion check is a pull-request-specific gate.
+
+## Repository structure
 
 ```text
-factory/                 Reference API and service generator
-tests/                   Automated tests
-scripts/                 Release promotion and verification
-.github/                 CI and repository governance
-deploy/                  Kubernetes environments and monitoring
-gitops/                  Argo CD application definitions
-catalog/                 Service metadata
-docs/                    Deployment, operations and roadmap
-Dockerfile               Runtime image
-requirements*.txt        Dependency declarations
+factory/                  Reference API, control plane, idempotency and CLI
+agents/                   Browser automation and production triage
+migrations/               Alembic migration environment and revisions
+tests/                    Automated and database integration tests
+scripts/                  Release promotion, smoke tests and local credentials
+deploy/
+  base/                   Shared Kubernetes service
+  staging/                Staging workload and network policy
+  production/             Canary rollout, analysis and availability controls
+  gateway/                Envoy Gateway and HTTPRoute definitions
+  observability/          Prometheus settings and alert definitions
+gitops/                   Argo CD application examples
+catalog/                  Service ownership metadata
+docs/                     Engineering and operational documentation
+.github/                  CI workflows and repository governance
+compose.yaml              Local PostgreSQL and control plane
+Dockerfile                Reference runtime image
+Dockerfile.control        Control plane runtime image
 ```
 
 ## Security and operating boundaries
 
-The reference service is stateless and contains no privileged production operations. Keep it and its metrics endpoint on a restricted network; do not expose it to the public internet without authentication, TLS and appropriate gateway policies. No credentials belong in Git. See [SECURITY.md](SECURITY.md), [deployment instructions](docs/deployment.md) and [operations](docs/operations.md).
+Runtime containers are configured to run without root privileges. Kubernetes manifests include restricted pod security, dropped capabilities, read-only root filesystems and network policies. Local credentials are generated separately and excluded from Git. The database-backed API uses parameterized SQL and transactional request deduplication. Security scanning blocks image publishing when the configured vulnerability threshold is exceeded.
 
-## Local platform extensions
+Keep the reference service and metrics on a restricted network. The local control plane uses a single operator token, not production-grade identity or multi-tenant authorization. Production exposure requires TLS, stronger identity and authorization, separately scoped database roles, verified network enforcement, monitored backups and recovery procedures. See [SECURITY.md](SECURITY.md).
 
-- [PostgreSQL control plane](docs/data.md): versioned authenticated registration API, transactional idempotency and Alembic migrations.
-- [Gateway and load balancing](docs/gateway.md): Envoy Gateway / Kubernetes Gateway API reference manifests.
-- [Engineering automation](docs/agents.md): bounded read-only Prometheus triage and local Playwright browser verification.
-- Free local operation: Docker Compose, PostgreSQL, Kind and open-source components. No AWS resources or paid inference services are created.
+## Documentation
 
-## Implementation status
+- [Deployment and Kubernetes setup](docs/deployment.md)
+- [Gateway and load balancing](docs/gateway.md)
+- [Database migrations and idempotency](docs/data.md)
+- [Browser automation and production triage](docs/agents.md)
+- [Production operations and incident response](docs/operations.md)
+- [Engineering roadmap](docs/roadmap.md)
 
-The reference API, service generator and promotion logic have automated tests. CI, container builds and Kubernetes integration require execution in their target environments. No cloud resources or live production services are provisioned by this repository.
+## Scope and cost
 
-The local control plane, browser journey, deterministic triage agent and gateway manifests are implemented but require integration verification. AWS provisioning, autonomous AI agents, full developer portal, production TLS/authentication and externally routed canaries remain future work described in the [roadmap](docs/roadmap.md).
+The implemented platform can run locally using open-source software. No paid AWS resources, hosted AI inference or subscriptions are required. GitHub-hosted usage is subject to GitHub's applicable allowances.
+
+Live cloud infrastructure, autonomous local-model agents, a full developer portal, durable workflow orchestration, production identity, precise traffic-weighted canaries and tested disaster recovery remain future work. No live production deployment is claimed.
