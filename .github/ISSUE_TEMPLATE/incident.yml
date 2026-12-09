@@ -1,0 +1,16 @@
+name: Incident
+description: Track a service reliability incident without sensitive details
+title: '[Incident] '
+body:
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and severity
+    validations:
+      required: true
+  - type: textarea
+    id: response
+    attributes:
+      label: Timeline, mitigation and corrective actions
+    validations:
+      required: true

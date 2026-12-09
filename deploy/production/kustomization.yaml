@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: factory-production
+resources: [../base, namespace.yaml, networkpolicy.yaml, rollout.yaml, analysis.yaml, podmonitor.yaml, pdb.yaml]
+images:
+  - name: factory-reference-api
+    newName: ghcr.io/farnaznk/production-engineering-platform/reference-api
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+configurations: [kustomizeconfig.yaml]

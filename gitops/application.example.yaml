@@ -1,0 +1,30 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: factory-staging
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/FarnazNK/production-engineering-platform.git
+    targetRevision: main
+    path: deploy/staging
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: factory-staging
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: factory-production
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/FarnazNK/production-engineering-platform.git
+    targetRevision: main
+    path: deploy/production
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: factory-production
+  # Explicit manual sync; do not enable automatic deployment without reviewed controls.

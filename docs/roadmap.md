@@ -1,0 +1,17 @@
+# Engineering roadmap
+
+| Capability | Acceptance criteria |
+| --- | --- |
+| Core factory | Python API, generator, tests and CI verified |
+| Artifact promotion | Scanned immutable image staged and reviewed before production |
+| Production delivery | Successful and failed canary demonstrated in a lab |
+| AWS infrastructure | Terraform provisions isolated VPC, EKS, ECR, RDS and scoped IAM |
+| API gateway and traffic | Authenticated routes, TLS, load balancing, rate limits and contract tests |
+| Data lifecycle | Alembic migrations, backward-compatible changes, resumable backfills and verified restores |
+| Idempotency | Persistent transactional keys, payload matching and concurrency tests |
+| Browser engineering | Playwright journeys, accessibility and visual regression tests |
+| Production intelligence | Read-only telemetry agents, incident correlation and approval-gated remediation |
+| Reliability and recovery | SLOs, alert routing, tracing, capacity tests and disaster recovery drills |
+| Developer experience | Reusable templates, service catalog, portal and durable workflows |
+
+The repository implements the initial factory increment; later capabilities are requirements, not completed features.

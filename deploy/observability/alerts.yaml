@@ -1,0 +1,20 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: factory-reference-api
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  groups:
+    - name: factory.reference
+      rules:
+        - alert: ReferenceAPIMetricsMissing
+          expr: absent(factory_requests_total{namespace="factory-production"})
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: 'Production reference service metrics missing'}
+        - alert: ReferenceAPIErrorRatioHigh
+          expr: sum(rate(factory_errors_total{namespace="factory-production"}[5m])) / clamp_min(sum(rate(factory_requests_total{namespace="factory-production"}[5m])), 0.001) > 0.01
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: 'Reference service HTTP 5xx ratio high'}

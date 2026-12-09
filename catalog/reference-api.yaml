@@ -1,0 +1,9 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: reference-api
+  description: Stateless Python reference workload
+spec:
+  type: service
+  lifecycle: experimental
+  owner: platform

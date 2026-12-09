@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+testpaths = ["tests", "scripts"]
+pythonpath = [".", "scripts"]
+addopts = "-ra"

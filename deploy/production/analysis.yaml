@@ -1,0 +1,38 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: canary-health
+spec:
+  args:
+    - name: candidate
+  metrics:
+    - name: candidate-sample-size
+      count: 2
+      interval: 30s
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] >= 20
+      provider:
+        prometheus:
+          address: http://monitoring-kube-prometheus-prometheus.monitoring:9090
+          query: |
+            sum(increase(factory_requests_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])) or vector(0)
+    - name: candidate-error-ratio
+      count: 2
+      interval: 30s
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] <= 0.01
+      provider:
+        prometheus:
+          address: http://monitoring-kube-prometheus-prometheus.monitoring:9090
+          query: |
+            sum(increase(factory_errors_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])) / clamp_min(sum(increase(factory_requests_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])),1) or vector(1)
+    - name: candidate-slow-ratio
+      count: 2
+      interval: 30s
+      failureLimit: 0
+      successCondition: len(result) == 1 && result[0] <= 0.05
+      provider:
+        prometheus:
+          address: http://monitoring-kube-prometheus-prometheus.monitoring:9090
+          query: |
+            sum(increase(factory_slow_requests_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])) / clamp_min(sum(increase(factory_requests_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])),1) or vector(1)
