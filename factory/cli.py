@@ -17,9 +17,9 @@ def create_service(name: str, owner: str, destination: Path) -> Path:
     files = {
         "main.py": 'from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get("/healthz")\ndef health():\n    return {"status": "ok"}\n',
         "test_main.py": 'from fastapi.testclient import TestClient\nfrom main import app\n\ndef test_health():\n    assert TestClient(app).get("/healthz").json() == {"status": "ok"}\n',
-        "requirements.txt": "fastapi==0.128.2\nuvicorn==0.48.0\n",
+        "requirements.txt": "fastapi==0.165.2\nstarlette==1.10.0\nuvicorn==0.48.0\n",
         "requirements-dev.txt": "-r requirements.txt\npytest==9.0.2\nhttpx==0.28.1\n",
-        "Dockerfile": 'FROM python:3.13-slim\nWORKDIR /app\nENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\nCOPY requirements.txt .\nRUN pip install --no-cache-dir -r requirements.txt\nCOPY main.py .\nUSER 65532:65532\nEXPOSE 8080\nCMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--no-proxy-headers"]\n',
+        "Dockerfile": 'FROM python:3.13-alpine\nWORKDIR /app\nENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\nCOPY requirements.txt .\nRUN apk upgrade --no-cache && pip install --no-cache-dir -r requirements.txt && pip uninstall -y pip setuptools wheel\nCOPY main.py .\nUSER 65532:65532\nEXPOSE 8080\nCMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--no-proxy-headers"]\n',
         "catalog-info.json": json.dumps({"apiVersion": "backstage.io/v1alpha1", "kind": "Component", "metadata": {"name": name}, "spec": {"type": "service", "lifecycle": "experimental", "owner": owner}}, indent=2) + "\n",
         ".gitignore": ".venv/\n__pycache__/\n.env\n.env.*\n",
         "README.md": f"# {name}\n\nOwner: {owner}\n\nInstall requirements-dev.txt, run python -m pytest, then uvicorn main:app.\nAdd reviewed CI and deployment configuration before release.\n",
