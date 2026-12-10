@@ -18,11 +18,11 @@ def test_restricted_roles():
     with psycopg.connect(RUNTIME, autocommit=True) as connection:
         for statement in ("CREATE TABLE unauthorized(id int)", "ALTER TABLE services ADD COLUMN unauthorized int",
                           "DROP TABLE services", "DELETE FROM services", "SELECT * FROM alembic_version",
-                          "DELETE FROM idempotency_keys"):
+                          "DELETE FROM idempotency_keys", "SELECT public.cleanup_expired_idempotency(1)"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 connection.execute(statement)
     with psycopg.connect(CLEANUP, autocommit=True) as connection:
-        for statement in ("SELECT * FROM services", "UPDATE idempotency_keys SET response=NULL"):
+        for statement in ("SELECT * FROM services", "UPDATE idempotency_keys SET response=NULL", "DELETE FROM idempotency_keys", "SELECT * FROM idempotency_keys"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 connection.execute(statement)
 
@@ -54,6 +54,7 @@ def test_api_replay_conflict_expiry_cleanup(monkeypatch):
             connection.execute("UPDATE idempotency_keys SET expires_at=now()-interval '1 second' WHERE key=%s", (key,))
         with psycopg.connect(CLEANUP) as connection:
             assert cleanup_expired(connection) >= 1
+            assert cleanup_expired(connection) == 0
         with psycopg.connect(ADMIN) as connection:
             assert connection.execute("SELECT count(*) FROM idempotency_keys WHERE key=%s", (key,)).fetchone()[0] == 0
             assert connection.execute("SELECT count(*) FROM services WHERE name IN (%s,%s)", (payload["name"], different["name"])).fetchone()[0] == 2

@@ -18,7 +18,8 @@ def provision(connection, runtime_password, cleanup_password):
         cursor.execute("GRANT USAGE ON SCHEMA public TO factory_runtime, factory_cleanup")
         cursor.execute("GRANT SELECT, INSERT ON services TO factory_runtime")
         cursor.execute("GRANT SELECT, INSERT, UPDATE ON idempotency_keys TO factory_runtime")
-        cursor.execute("GRANT SELECT, DELETE ON idempotency_keys TO factory_cleanup")
+        cursor.execute("GRANT EXECUTE ON FUNCTION public.cleanup_expired_idempotency(integer) TO factory_cleanup")
+        cursor.execute("REVOKE ALL ON FUNCTION public.cleanup_expired_idempotency(integer) FROM factory_runtime")
         # Neither restricted role owns tables or has access to Alembic's version table.
 
 

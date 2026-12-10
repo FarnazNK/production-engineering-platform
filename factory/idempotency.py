@@ -48,14 +48,5 @@ def cleanup_expired(connection, limit=1000):
     if not 1 <= limit <= 1000:
         raise ValueError("Cleanup batch must be between 1 and 1000")
     with connection.transaction(), connection.cursor() as cursor:
-        cursor.execute(
-            """WITH expired AS (
-                 SELECT principal, operation, key FROM idempotency_keys
-                 WHERE expires_at <= clock_timestamp() ORDER BY expires_at
-                 LIMIT %s FOR UPDATE SKIP LOCKED
-               )
-               DELETE FROM idempotency_keys AS i USING expired AS e
-               WHERE (i.principal, i.operation, i.key) = (e.principal, e.operation, e.key)""",
-            (limit,),
-        )
-        return cursor.rowcount
+        cursor.execute("SELECT public.cleanup_expired_idempotency(%s)", (limit,))
+        return cursor.fetchone()[0]
