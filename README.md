@@ -22,8 +22,11 @@ flowchart TD
     M --> T[Read-only production triage]
     T --> R[Operator incident response]
     O[Authenticated local operator] --> K[FastAPI control plane]
-    K --> S[PostgreSQL - service registry and idempotency]
-    L[Alembic migrations] --> S
+    K --> Q[Bounded connection pool - runtime role]
+    Q --> S[PostgreSQL - service registry and idempotency]
+    L[Alembic migrations - owner role] --> S
+    X[Hourly cleanup - execute-only role] --> Y[Bounded expiry function]
+    Y --> S
 ```
 
 The reference workload and local control plane are separate services. Envoy Gateway manifests currently target staging; the production rollout configuration uses replica-weighted canaries rather than precise gateway traffic splitting.
@@ -91,7 +94,7 @@ python scripts/local_secrets.py
 docker compose up --build
 ```
 
-The control plane listens on localhost:8081. The migration container applies the database schema and provisions restricted runtime and cleanup roles before startup. The control plane uses a bounded pool; readiness verifies the database schema and token configuration. Service registration at POST /api/v1/services requires a bearer token and an Idempotency-Key header. Repeated requests with the same key and payload return the stored result; conflicting payloads are rejected within the 24-hour retention window. A separate restricted maintenance service removes expired keys hourly in bounded batches. The database is not exposed on a host port.
+The control plane listens on localhost:8081. The migration container applies the database schema and provisions restricted runtime and cleanup roles before startup. The control plane uses a bounded pool; readiness verifies the database schema and token configuration. Service registration at POST /api/v1/services requires a bearer token and an Idempotency-Key header. Repeated requests with the same key and payload return the stored result; conflicting payloads are rejected within the 24-hour retention window. A separate maintenance service removes expired keys hourly through an execute-only database function, with a fixed search path and a maximum batch of 1,000 records. It cannot directly read or modify tables. The runtime role cannot execute the cleanup function or alter the schema. The database is not exposed on a host port.
 
 See [data lifecycle and control plane](docs/data.md) for configuration, migration and integration-test instructions.
 
@@ -127,19 +130,21 @@ The first release establishes a baseline. The promotion utility validates desire
 
 ## Verification
 
-The [successful CI run](https://github.com/FarnazNK/production-engineering-platform/actions/runs/48235029301) for implementation commit `2a61031` passed:
+The [verified CI run](https://github.com/FarnazNK/production-engineering-platform/actions/runs/48600279473) for implementation commit `44b19a5` completed both verification and publishing jobs successfully.
 
-- Python dependency installation, consistency checks, automated tests and compilation.
-- PostgreSQL migrations and concurrent idempotency integration tests.
-- Playwright browser journey.
-- Reference container build and HTTP smoke test.
-- Trivy high/critical vulnerability gates for test and release images.
-- Kubernetes staging and production manifest rendering.
-- Release image publication to GHCR.
+| Check | Result |
+| --- | --- |
+| PostgreSQL migrations, concurrent idempotency, restricted roles, API replay/conflict and expiry cleanup | 3 integration tests passed |
+| Python test suite | 16 passed, 3 database-dependent tests skipped in the separate non-database run |
+| Statement coverage | 51% in the Python suite; 25% in the separate database integration run |
+| Playwright browser journey | Passed |
+| Dependency consistency and Python compilation | Passed |
+| Reference image build and HTTP smoke test | Passed |
+| Trivy high/critical security gates for reference test and release images | Passed |
+| Staging and production manifest rendering | Passed |
+| Release publication to GHCR | Passed |
 
-These results establish CI verification for that revision. They do not certify every component or prove a live Kubernetes deployment, gateway integration, production rollback or recovery exercise. The promotion check is a pull-request-specific gate.
-
-The latest hardening changes add role-permission tests, API-level replay and conflict tests, expiry tests, and CI coverage reporting. The historical run linked above predates these changes; consult the status badge for the new run.
+The coverage figures describe separate runs and must not be added together. Coverage remains an improvement area. The promotion check is pull-request-specific and was skipped on this push. CI verification does not establish live Kubernetes deployment, gateway integration, production rollback or disaster recovery. The control-plane container is not independently scanned by the current image pipeline.
 
 ## Repository structure
 
@@ -166,7 +171,7 @@ Dockerfile.control        Control plane runtime image
 
 ## Security and operating boundaries
 
-Runtime containers are configured to run without root privileges. Kubernetes manifests include restricted pod security, dropped capabilities, read-only root filesystems and network policies. Local credentials are generated separately and excluded from Git. The database-backed API uses parameterized SQL and transactional request deduplication. Security scanning blocks image publishing when the configured vulnerability threshold is exceeded.
+Runtime containers are configured to run without root privileges. Kubernetes manifests include restricted pod security, dropped capabilities, read-only root filesystems and network policies. Local credentials are generated separately and excluded from Git. The database-backed API uses parameterized SQL, transactional request deduplication and separate owner, runtime and execute-only cleanup roles. Cleanup uses a schema-qualified SECURITY DEFINER function with a fixed search path, revoked public execution and validated batch size. Security scanning blocks image publishing when the configured vulnerability threshold is exceeded.
 
 Keep the reference service and metrics on a restricted network. The local control plane uses a single operator token, not production-grade identity or multi-tenant authorization. Production exposure requires TLS, stronger identity and authorization, verified production database grants, network enforcement, monitored backups and recovery procedures. See [SECURITY.md](SECURITY.md).
 
@@ -183,4 +188,4 @@ Keep the reference service and metrics on a restricted network. The local contro
 
 The implemented platform can run locally using open-source software. No paid AWS resources, hosted AI inference or subscriptions are required. GitHub-hosted usage is subject to GitHub's applicable allowances.
 
-Live cloud infrastructure, autonomous local-model agents, a full developer portal, durable workflow orchestration, production identity, precise traffic-weighted canaries and tested disaster recovery remain future work. No live production deployment is claimed.
+Live cloud infrastructure, autonomous local-model agents, a full developer portal, durable workflow orchestration, production identity, precise traffic-weighted canaries and tested disaster recovery remain future work. Candidate technologies for optional local AI workflows include LangGraph, Ollama and self-hosted retrieval; these are not integrated dependencies. No live production deployment is claimed.
