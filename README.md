@@ -34,14 +34,14 @@ The reference workload and local control plane are separate services. Envoy Gate
 | --- | --- |
 | Developer tooling | Python CLI, FastAPI service generator, tests, ownership metadata |
 | Application API | FastAPI, OpenAPI, versioned endpoints, health and readiness probes |
-| Control plane | Authenticated service registration, input validation, bounded database operations |
-| Data lifecycle | PostgreSQL, versioned Alembic migrations, transactional idempotency and concurrent request deduplication |
+| Control plane | Authenticated service registration, input validation, bounded PostgreSQL connection pool, dependency-aware readiness |
+| Data lifecycle | PostgreSQL, versioned Alembic migrations, 24-hour transactional idempotency, concurrent request deduplication and hourly cleanup |
 | Browser engineering | Playwright Chromium journey, desktop and mobile screenshots, restricted network access |
 | CI/CD | GitHub Actions, dependency checks, Python tests, migration integration tests, container smoke tests |
 | Supply chain | Trivy vulnerability scanning, non-root images, immutable digest promotion, Dependabot |
 | Deployment | Kubernetes, Kustomize, Argo CD, Argo Rollouts, staging and production manifests |
 | Networking | Envoy Gateway, Gateway API HTTP routing, Kubernetes Services, NetworkPolicy |
-| Reliability | Prometheus counters and latency histograms, candidate-specific canary analysis, alert definitions |
+| Reliability | Route/status-labeled Prometheus counters and latency histograms, candidate-specific canary analysis, alert definitions |
 | Operations | Read-only metrics triage, deployment and incident runbooks, reviewed rollback procedure |
 
 ## Quick start
@@ -91,7 +91,7 @@ python scripts/local_secrets.py
 docker compose up --build
 ```
 
-The control plane listens on localhost:8081. The migration container applies the database schema before startup. Service registration at POST /api/v1/services requires a bearer token and an Idempotency-Key header. Repeated requests with the same key and payload return the stored result; conflicting payloads are rejected. The database is not exposed on a host port.
+The control plane listens on localhost:8081. The migration container applies the database schema and provisions restricted runtime and cleanup roles before startup. The control plane uses a bounded pool; readiness verifies the database schema and token configuration. Service registration at POST /api/v1/services requires a bearer token and an Idempotency-Key header. Repeated requests with the same key and payload return the stored result; conflicting payloads are rejected within the 24-hour retention window. A separate restricted maintenance service removes expired keys hourly in bounded batches. The database is not exposed on a host port.
 
 See [data lifecycle and control plane](docs/data.md) for configuration, migration and integration-test instructions.
 
@@ -105,7 +105,7 @@ python -m playwright install chromium
 python -m agents.browser
 ```
 
-The browser agent captures desktop and mobile screenshots. The production triage agent reads bounded Prometheus queries through a localhost endpoint:
+The browser agent captures desktop and mobile screenshots. The production triage agent reads bounded Prometheus queries through a configurable loopback endpoint:
 
 ```bash
 python -m agents.production
@@ -139,6 +139,8 @@ The [successful CI run](https://github.com/FarnazNK/production-engineering-platf
 
 These results establish CI verification for that revision. They do not certify every component or prove a live Kubernetes deployment, gateway integration, production rollback or recovery exercise. The promotion check is a pull-request-specific gate.
 
+The latest hardening changes add role-permission tests, API-level replay and conflict tests, expiry tests, and CI coverage reporting. The historical run linked above predates these changes; consult the status badge for the new run.
+
 ## Repository structure
 
 ```text
@@ -166,7 +168,7 @@ Dockerfile.control        Control plane runtime image
 
 Runtime containers are configured to run without root privileges. Kubernetes manifests include restricted pod security, dropped capabilities, read-only root filesystems and network policies. Local credentials are generated separately and excluded from Git. The database-backed API uses parameterized SQL and transactional request deduplication. Security scanning blocks image publishing when the configured vulnerability threshold is exceeded.
 
-Keep the reference service and metrics on a restricted network. The local control plane uses a single operator token, not production-grade identity or multi-tenant authorization. Production exposure requires TLS, stronger identity and authorization, separately scoped database roles, verified network enforcement, monitored backups and recovery procedures. See [SECURITY.md](SECURITY.md).
+Keep the reference service and metrics on a restricted network. The local control plane uses a single operator token, not production-grade identity or multi-tenant authorization. Production exposure requires TLS, stronger identity and authorization, verified production database grants, network enforcement, monitored backups and recovery procedures. See [SECURITY.md](SECURITY.md).
 
 ## Documentation
 

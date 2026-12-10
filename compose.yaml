@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_USER: factory
       POSTGRES_DB: factory
-      POSTGRES_PASSWORD: ${FACTORY_DB_PASSWORD:?Generate a local password first}
+      POSTGRES_PASSWORD: ${FACTORY_DB_PASSWORD:?Generate local credentials}
     volumes:
       - factory-data:/var/lib/postgresql/data
     healthcheck:
@@ -18,16 +18,18 @@ services:
       dockerfile: Dockerfile.control
     environment:
       FACTORY_DATABASE_URL: postgresql://factory:${FACTORY_DB_PASSWORD:?Required}@database:5432/factory
+      FACTORY_RUNTIME_PASSWORD: ${FACTORY_RUNTIME_PASSWORD:?Required}
+      FACTORY_CLEANUP_PASSWORD: ${FACTORY_CLEANUP_PASSWORD:?Required}
     depends_on:
       database: {condition: service_healthy}
-    command: ["alembic", "upgrade", "head"]
+    command: ["sh", "-ec", "alembic upgrade head && python -m factory.database_roles"]
   control:
     build:
       context: .
       dockerfile: Dockerfile.control
     environment:
-      FACTORY_DATABASE_URL: postgresql://factory:${FACTORY_DB_PASSWORD:?Required}@database:5432/factory
-      FACTORY_CONTROL_TOKEN: ${FACTORY_CONTROL_TOKEN:?Generate a local token first}
+      FACTORY_DATABASE_URL: postgresql://factory_runtime:${FACTORY_RUNTIME_PASSWORD:?Required}@database:5432/factory
+      FACTORY_CONTROL_TOKEN: ${FACTORY_CONTROL_TOKEN:?Required}
     depends_on:
       migrate: {condition: service_completed_successfully}
     ports: ["127.0.0.1:8081:8081"]
@@ -35,5 +37,24 @@ services:
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/readyz', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+  cleanup:
+    build:
+      context: .
+      dockerfile: Dockerfile.control
+    environment:
+      FACTORY_DATABASE_URL: postgresql://factory_cleanup:${FACTORY_CLEANUP_PASSWORD:?Required}@database:5432/factory
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    command: ["python", "-m", "factory.cleanup"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
 volumes:
   factory-data:

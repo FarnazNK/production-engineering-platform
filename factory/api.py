@@ -1,4 +1,5 @@
 """Stateless reference service with request-level metrics."""
+from contextlib import asynccontextmanager
 import os
 import time
 
@@ -8,12 +9,21 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, H
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Production Engineering Platform", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(app):
+        app.state.ready = True
+        try:
+            yield
+        finally:
+            app.state.ready = False
+
+    app = FastAPI(title="Production Engineering Platform", version="0.1.0", lifespan=lifespan)
+    app.state.ready = False
     registry = CollectorRegistry()
-    requests = Counter("factory_requests_total", "Completed application requests", registry=registry)
-    errors = Counter("factory_errors_total", "Application HTTP 5xx responses or exceptions", registry=registry)
-    slow = Counter("factory_slow_requests_total", "Application requests slower than 500ms", registry=registry)
-    latency = Histogram("factory_request_duration_seconds", "Application request latency", registry=registry)
+    requests = Counter("factory_requests_total", "Completed application requests", ["route", "status"], registry=registry)
+    errors = Counter("factory_errors_total", "Application HTTP 5xx responses or exceptions", ["route", "status"], registry=registry)
+    slow = Counter("factory_slow_requests_total", "Application requests slower than 500ms", ["route", "status"], registry=registry)
+    latency = Histogram("factory_request_duration_seconds", "Application request latency", ["route", "status"], registry=registry)
 
     @app.middleware("http")
     async def measure(request: Request, call_next):
@@ -27,19 +37,21 @@ def create_app() -> FastAPI:
             return response
         finally:
             elapsed = time.perf_counter() - start
-            requests.inc()
-            if status >= 500:
-                errors.inc()
-            if elapsed > 0.5:
-                slow.inc()
-            latency.observe(elapsed)
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            labels = {"route": route, "status": str(status)}
+            requests.labels(**labels).inc()
+            errors.labels(**labels).inc(int(status >= 500))
+            slow.labels(**labels).inc(int(elapsed > 0.5))
+            latency.labels(**labels).observe(elapsed)
 
     @app.get("/healthz")
     def health():
         return {"status": "ok"}
 
     @app.get("/readyz")
-    def readiness():
+    def readiness(request: Request):
+        if not request.app.state.ready:
+            return Response(status_code=503)
         return {"status": "ready"}
 
     @app.get("/api/ping", include_in_schema=False)

@@ -15,3 +15,7 @@ python -m agents.browser
 ```
 
 Run the reference API on localhost:8080 first. These agents are deterministic automation, not autonomous LLM systems. No external inference service, subscription, credential or paid browser service is needed. A future optional local model can produce recommendations, but must not receive secrets or gain deployment privileges. Real incident response and remediation require explicit approval, audited execution and verified recovery.
+
+## Triage configuration
+
+Set FACTORY_PROMETHEUS_URL (default http://127.0.0.1:9090), FACTORY_NAMESPACE (factory-production), FACTORY_P95_THRESHOLD (0.5 seconds), and FACTORY_ERROR_THRESHOLD (0.01). The endpoint must be a literal loopback HTTP address with an explicit port; redirects and proxies are blocked. Invalid namespace or threshold values fail configuration validation.

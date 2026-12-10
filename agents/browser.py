@@ -17,7 +17,8 @@ def run(output: Path):
             page = context.new_page()
             page.set_default_timeout(10000)
             response = page.goto(ORIGIN + "/ui", wait_until="domcontentloaded")
-            assert response and response.ok, "UI unavailable"
+            if response is None or not response.ok:
+                raise RuntimeError("UI unavailable")
             page.get_by_role("heading", name="Production Engineering Platform").wait_for()
             page.get_by_test_id("service-status").get_by_text("Operational", exact=True).wait_for()
             page.screenshot(path=str(output / "desktop.png"), timeout=10000)
