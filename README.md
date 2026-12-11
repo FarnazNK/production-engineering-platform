@@ -21,28 +21,106 @@ Built as a local, self-hosted engineering reference for platform engineering, De
 
 ## Architecture
 
-```mermaid
-flowchart LR
-    A[Service generator] --> B[CI: test and scan]
-    B --> C[Container registry]
-    C --> D[Staging]
-    D --> E[Reviewed promotion]
-    E --> F[Production canary]
-    F --> G[Monitoring]
-```
+The factory has three separate execution areas: **CI and release management**, **Kubernetes workload delivery**, and **a local service registry**. Git is the source of deployment configuration; GHCR stores container images. The local registry records service metadata and does not trigger builds or deployments.
 
-GitHub Actions builds and scans the reference service. Kubernetes and Kustomize define the target environments; Argo CD and Argo Rollouts provide the GitOps and progressive-delivery configurations. Envoy Gateway handles staging HTTP routing in the supplied manifests.
-
-The local control plane runs independently of the reference workload:
+### 1. Build and release control
 
 ```mermaid
-flowchart LR
-    A[Operator] --> B[FastAPI control plane]
-    B --> C[Connection pool]
-    C -->|Restricted runtime role| D[(PostgreSQL)]
-    E[Alembic migration job] -->|Owner role| D
-    F[Hourly cleanup] -->|Execute-only function| D
+flowchart TB
+    DEV["Developer / reviewer"]
+    CLI["Python CLI<br/>Generate FastAPI service"]
+    GIT["GitHub repository<br/>Source code + deployment manifests"]
+    CI["GitHub Actions<br/>Pytest · PostgreSQL tests · Playwright"]
+    SCAN["Docker build + Trivy security gate"]
+    REG["GHCR<br/>Immutable reference image"]
+    PROM["Promotion script + reviewed PRs<br/>Staging first, same digest in production"]
+    ARGO["Argo CD<br/>Manual sync"]
+    K8S["Kubernetes<br/>Staging + production configurations"]
+    DEV --> CLI
+    CLI -->|"Commit generated files"| GIT
+    GIT -->|"Push / PR"| CI
+    CI --> SCAN
+    SCAN -->|"Passing main build"| REG
+    REG -->|"Published digest"| PROM
+    DEV -->|"Review staging evidence"| PROM
+    PROM -->|"Update Kustomize image digest"| GIT
+    GIT -->|"Desired state"| ARGO
+    ARGO -->|"Apply manifests"| K8S
+    REG -->|"Kubelet pulls image"| K8S
 ```
+
+CI builds the reference application, not every generated service automatically. The promotion script updates desired state in Git; it does not deploy or verify live health. See [release workflow](#release-and-security-model).
+
+### 2. Kubernetes runtime and monitoring
+
+```mermaid
+flowchart TB
+    USER["HTTP client"]
+    INTERNAL["Internal production client"]
+    OPS["Operator"]
+    CD["Argo CD / manual sync"]
+    subgraph STAGE["factory-staging namespace"]
+        GW["Envoy Gateway HTTPRoute<br/>/api/v1 and /ui"]
+        SS["ClusterIP Service :8080"]
+        SD["FastAPI Deployment<br/>2 configured replicas"]
+        GW --> SS --> SD
+    end
+    subgraph PROD["factory-production namespace"]
+        PS["ClusterIP Service :8080"]
+        ST["Stable FastAPI pods"]
+        CA["Candidate FastAPI pods"]
+        R["Argo Rollouts controller"]
+        PS --> ST
+        PS --> CA
+        R -->|"Manage replica counts"| ST
+        R -->|"20% then 50% canary"| CA
+    end
+    subgraph OBS["Monitoring / operator tools"]
+        PM["Prometheus"]
+        TR["Python triage CLI<br/>Read-only recommendations"]
+    end
+    USER --> GW
+    INTERNAL --> PS
+    CD --> SD
+    CD --> R
+    PM -->|"Scrape /metrics via PodMonitor"| ST
+    PM -->|"Scrape /metrics via PodMonitor"| CA
+    R -->|"Query candidate metrics"| PM
+    TR -->|"Query via local port-forward"| PM
+    TR -->|"Recommendations"| OPS
+    OPS -->|"Review release / recovery"| CD
+```
+
+Production analysis checks the candidate request count, error ratio and slow-request ratio. The configured thresholds are at least 20 requests in the measurement window, at most 1% errors and at most 5% slow requests. Canary weights control replicas, not exact traffic percentages. The gateway manifests are staging-only and applied separately. These are deployment configurations, not a live cluster diagram.
+
+### 3. Local control plane and data security
+
+```mermaid
+flowchart TB
+    CLIENT["Local operator<br/>Bearer token + Idempotency-Key"]
+    subgraph COMPOSE["Docker Compose — private network"]
+        API["FastAPI control plane<br/>Host loopback :8081"]
+        POOL["psycopg pool<br/>1–8 connections"]
+        MIG["Alembic + role provisioning<br/>One-time migration job"]
+        CLEAN["Hourly cleanup worker"]
+        FN["Bounded database function<br/>Execute-only permission"]
+        subgraph DB["PostgreSQL :5432 — no published host port"]
+            S[("services")]
+            I[("idempotency_keys")]
+        end
+        API --> POOL
+        POOL -->|"Runtime role: SELECT / INSERT"| S
+        POOL -->|"Runtime role: SELECT / INSERT / UPDATE"| I
+        MIG -->|"Owner: schema + grants"| DB
+        CLEAN --> FN
+        FN -->|"Delete expired keys only"| I
+    end
+    CLIENT -->|"POST /api/v1/services"| API
+```
+
+Registration and its idempotency response are committed atomically. The reference FastAPI workload is stateless and does not depend on this database. See [data lifecycle](docs/data.md).
+
+For request sequences, failure behavior, trust boundaries and exact implementation links, see the [detailed architecture guide](docs/architecture.md).
 
 ## Verified results
 
@@ -153,6 +231,7 @@ Priorities are higher test coverage, independent control-plane image scanning, l
 
 ## Documentation
 
+- [Architecture and component interactions](docs/architecture.md)
 - [Kubernetes deployment](docs/deployment.md)
 - [Gateway and load balancing](docs/gateway.md)
 - [Database migrations and idempotency](docs/data.md)
