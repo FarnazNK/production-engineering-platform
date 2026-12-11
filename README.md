@@ -1,8 +1,18 @@
 # Production Engineering Platform
 
-A Python-first software factory for service creation, automated testing, secure container builds, release promotion, database migrations, traffic management and production reliability. The platform is designed for local, self-hosted operation without paid cloud infrastructure or external AI APIs.
+A Python-first software factory reference for creating services and moving them through automated testing, secure container builds, reviewed releases and production operations. It brings together microservice scaffolding, a small service-registry control plane, Kubernetes delivery patterns and operational automation.
+
+This is a portfolio and engineering reference: it demonstrates patterns relevant to enterprise and distributed systems, but it is not a deployed enterprise platform and does not claim measured capacity for millions of users.
 
 [![Factory CI](https://github.com/FarnazNK/production-engineering-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/FarnazNK/production-engineering-platform/actions/workflows/ci.yml)
+
+## Project intent
+
+The goal is to make the service lifecycle reproducible: generate a local service, test and package it, scan an immutable artifact, promote that same artifact through reviewed environments, and use telemetry to inform operations. The reference workload is intentionally small so the platform engineering and delivery mechanisms remain visible.
+
+The repository demonstrates distributed-systems practices such as stateless application replicas, bounded database connections, transactional idempotency, explicit service readiness, immutable artifact promotion, canary rollout analysis and observable request behavior. These are design and implementation examples, not evidence of production scale or availability.
+
+**Automation boundary:** the included browser and production-triage agents are deterministic, not LLM-based. Browser automation is read-only, and production triage reads bounded Prometheus queries and returns recommendations without changing infrastructure. Autonomous or approval-gated remediation is future work.
 
 ## Architecture
 
@@ -46,6 +56,10 @@ The reference workload and local control plane are separate services. Envoy Gate
 | Networking | Envoy Gateway, Gateway API HTTP routing, Kubernetes Services, NetworkPolicy |
 | Reliability | Route/status-labeled Prometheus counters and latency histograms, candidate-specific canary analysis, alert definitions |
 | Operations | Read-only metrics triage, deployment and incident runbooks, reviewed rollback procedure |
+
+## Scale and maturity
+
+The repository contains no capacity benchmark or load-test evidence for million-user workloads. The five-replica production rollout is an example manifest, not a measured capacity result. There is no live production deployment, verified disaster recovery, or production-grade identity and multi-tenancy. Treat this as a working reference platform and a foundation for further validation—not as a turnkey system proven at enterprise scale.
 
 ## Quick start
 
