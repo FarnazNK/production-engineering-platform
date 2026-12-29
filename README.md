@@ -118,7 +118,24 @@ python -m agents.browser        # browser check with desktop and mobile screensh
 python -m agents.production     # read-only health triage (needs Prometheus port-forward)
 ```
 
-Both tools are deterministic Python scripts, not AI agents.
+Both tools are deterministic Python scripts.
+
+## AI repair loop for dependency updates
+
+When a Dependabot update breaks CI, a scheduled workflow tries to fix it:
+
+```
+failed Dependabot PR → collect failing log + dependency diff → model proposes a fix
+      → apply → run the tests → passed: open a PR for review / failed: retry once, then report
+```
+
+- **Model**: Gemini API free tier (`gemini-2.5-flash-lite` by default), with an optional OpenRouter free model as fallback. Keys are repository secrets; no paid tier is used.
+- **Guardrails**: edits only code, tests and requirement files the failure points to, at most 3 files and 200 changed lines. Logs are redacted and passed as untrusted data. The job that runs the tests has read-only access; a separate job re-checks the patch before pushing. It never merges and stops after 2 attempts per PR.
+- **Evals**: recorded upgrade failures (httpx 0.28, pytest 8, and the same failure with a prompt injection in the log) are scored on every change to the loop. [Eval workflow](.github/workflows/fix-loop-eval.yml)
+- **Run records**: every run reports model, attempts, tokens, model time and cost in the job summary.
+- **Off switch**: runs only when the repository variable `FIX_LOOP_ENABLED` is `true`.
+
+[Source](agents/dependabot_fix.py), [workflow](.github/workflows/dependabot-fix-loop.yml), [design notes](docs/fix-loop.md)
 
 ## Engineering highlights
 
@@ -136,7 +153,8 @@ Both tools are deterministic Python scripts, not AI agents.
 
 ```
 factory/        Reference API, service generator, control plane, database logic
-agents/         Browser check and production triage tools
+agents/         Browser check, production triage and the Dependabot repair loop
+evals/          Recorded failure cases for the repair loop
 deploy/         Kubernetes configuration: staging, production, gateway, monitoring
 migrations/     Database schema migrations (Alembic)
 scripts/        Release promotion, smoke and load tests

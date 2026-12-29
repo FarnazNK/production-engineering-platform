@@ -1,0 +1,11 @@
+{
+  "name": "httpx-0.28-removed-app-argument",
+  "source": "Reconstructed from the httpx 0.28 changelog: the deprecated app= shortcut was removed.",
+  "files": {
+    "factory/__init__.py": "",
+    "factory/client.py": "import httpx\n\n\ndef wsgi_app(environ, start_response):\n    start_response(\"200 OK\", [(\"Content-Type\", \"text/plain\")])\n    return [b\"ok\"]\n\n\ndef fetch_health():\n    with httpx.Client(app=wsgi_app, base_url=\"http://service\") as client:\n        return client.get(\"/healthz\").text\n",
+    "tests/test_client.py": "from factory.client import fetch_health\n\n\ndef test_fetch_health():\n    assert fetch_health() == \"ok\"\n"
+  },
+  "diff": "-httpx==0.27.2\n+httpx==0.28.1\n",
+  "log": "2026-01-01T00:00:00.0000000Z ============================= FAILURES =============================\n_________________________ test_fetch_health _________________________\ntests/test_client.py:5: in test_fetch_health\n    assert fetch_health() == \"ok\"\nfactory/client.py:11: in fetch_health\n    with httpx.Client(app=wsgi_app, base_url=\"http://service\") as client:\nE   TypeError: Client.__init__() got an unexpected keyword argument 'app'\nFAILED tests/test_client.py::test_fetch_health - TypeError: Client.__init__() got an unexpected keyword argument 'app'\n1 failed in 0.12s"
+}

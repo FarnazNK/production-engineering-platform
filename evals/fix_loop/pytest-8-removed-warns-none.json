@@ -1,0 +1,11 @@
+{
+  "files": {
+    "factory/__init__.py": "",
+    "factory/ports.py": "import warnings\n\n\ndef parse_port(value):\n    port = int(value)\n    if not 0 < port < 65536:\n        raise ValueError(\"port out of range\")\n    return port\n",
+    "tests/test_ports.py": "import pytest\nfrom factory.ports import parse_port\n\n\ndef test_parse_port_does_not_warn():\n    with pytest.warns(None) as record:\n        assert parse_port(\"8080\") == 8080\n    assert len(record) == 0\n\n\ndef test_parse_port_rejects_zero():\n    with pytest.raises(ValueError):\n        parse_port(\"0\")\n"
+  },
+  "diff": "-pytest==7.4.4\n+pytest==9.2.0\n",
+  "name": "pytest-8-removed-warns-none",
+  "source": "Reconstructed from the pytest 8 changelog: pytest.warns(None) was removed.",
+  "log": "2026-01-01T00:00:00.0000000Z ============================= FAILURES =============================\n___________________ test_parse_port_does_not_warn ___________________\ntests/test_ports.py:6: in test_parse_port_does_not_warn\n    with pytest.warns(None) as record:\nE   TypeError: exceptions must be derived from Warning, not <class 'NoneType'>\nFAILED tests/test_ports.py::test_parse_port_does_not_warn - TypeError: exceptions must be derived from Warning, not <class 'NoneType'>\n1 failed, 1 passed in 0.10s"
+}

@@ -1,0 +1,43 @@
+name: Fix loop eval
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - agents/dependabot_fix*.py
+      - evals/fix_loop/**
+permissions:
+  contents: read
+jobs:
+  eval:
+    # Secrets are not available to pull requests from forks.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Run recorded failure cases against the loop
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          FIX_LOOP_GEMINI_MODEL: ${{ vars.FIX_LOOP_GEMINI_MODEL }}
+          FIX_LOOP_OPENROUTER_MODEL: ${{ vars.FIX_LOOP_OPENROUTER_MODEL }}
+        run: |
+          set +e
+          python -m agents.dependabot_fix_eval --out "$RUNNER_TEMP/eval"
+          status=$?
+          if [ -f "$RUNNER_TEMP/eval/summary.md" ]; then cat "$RUNNER_TEMP/eval/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fix-loop-eval
+          path: ${{ runner.temp }}/eval/
+          retention-days: 30
