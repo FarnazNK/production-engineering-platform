@@ -15,6 +15,11 @@ on:
         description: Branch of the target whose tests fail
         required: true
         type: string
+      model:
+        description: Gemini model (free tier); empty uses the loop's default
+        required: false
+        type: string
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -59,7 +64,7 @@ jobs:
         working-directory: trusted
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          FIX_LOOP_GEMINI_MODEL: ${{ vars.FIX_LOOP_GEMINI_MODEL }}
+          FIX_LOOP_GEMINI_MODEL: ${{ inputs.model || vars.FIX_LOOP_GEMINI_MODEL }}
           TARGET: ${{ inputs.target }}
         run: |
           python -m agents.eval_repair --target "$TARGET" --root ../candidate --out "$RUNNER_TEMP/eval-repair"
