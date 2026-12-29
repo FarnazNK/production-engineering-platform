@@ -13,6 +13,8 @@ def test_probes_and_metrics():
         metrics = client.get("/metrics").text
         assert 'factory_requests_total{route="/api/v1/ping",status="200"} 1.0' in metrics
         assert 'factory_requests_total{route="unmatched",status="404"} 1.0' in metrics
+        assert 'factory_request_duration_seconds_bucket{le="0.5",route="/api/v1/ping",status="200"}' in metrics
+        assert "factory_slow_requests_total" not in metrics
         assert "/api/missing" not in metrics
         assert 'factory_request_duration_seconds_count{route="/api/v1/ping",status="200"} 1.0' in metrics
     assert not app.state.ready
@@ -35,3 +37,13 @@ def test_version(monkeypatch: pytest.MonkeyPatch):
     with TestClient(create_app()) as client:
         assert client.get("/api/v1/ping").json()["version"] == "test-release"
         assert client.get("/api/ping").json() == client.get("/api/v1/ping").json()
+
+
+def test_draining_fails_readiness_while_serving():
+    app = create_app()
+    with TestClient(app) as client:
+        assert client.get("/readyz").status_code == 200
+        app.state.drain()
+        assert client.get("/readyz").status_code == 503
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/api/v1/ping").status_code == 200

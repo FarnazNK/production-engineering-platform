@@ -15,7 +15,9 @@ spec:
         prometheus:
           address: http://monitoring-kube-prometheus-prometheus.monitoring:9090
           query: |
-            sum(increase(factory_requests_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])) or vector(0)
+            sum(increase(factory_requests_total{
+              namespace="factory-production", rollout_hash="{{args.candidate}}"
+            }[5m])) or vector(0)
     - name: candidate-error-ratio
       count: 2
       interval: 30s
@@ -25,7 +27,13 @@ spec:
         prometheus:
           address: http://monitoring-kube-prometheus-prometheus.monitoring:9090
           query: |
-            sum(increase(factory_errors_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])) / clamp_min(sum(increase(factory_requests_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])),1) or vector(1)
+            sum(increase(factory_errors_total{
+              namespace="factory-production", rollout_hash="{{args.candidate}}"
+            }[5m]))
+            / clamp_min(sum(increase(factory_requests_total{
+              namespace="factory-production", rollout_hash="{{args.candidate}}"
+            }[5m])), 1)
+            or vector(1)
     - name: candidate-slow-ratio
       count: 2
       interval: 30s
@@ -35,4 +43,15 @@ spec:
         prometheus:
           address: http://monitoring-kube-prometheus-prometheus.monitoring:9090
           query: |
-            sum(increase(factory_slow_requests_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])) / clamp_min(sum(increase(factory_requests_total{namespace="factory-production",rollout_hash="{{args.candidate}}"}[5m])),1) or vector(1)
+            (
+              sum(increase(factory_request_duration_seconds_count{
+                namespace="factory-production", rollout_hash="{{args.candidate}}"
+              }[5m]))
+              - sum(increase(factory_request_duration_seconds_bucket{
+                namespace="factory-production", rollout_hash="{{args.candidate}}", le="0.5"
+              }[5m]))
+            )
+            / clamp_min(sum(increase(factory_request_duration_seconds_count{
+              namespace="factory-production", rollout_hash="{{args.candidate}}"
+            }[5m])), 1)
+            or vector(1)
