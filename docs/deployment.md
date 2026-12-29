@@ -25,3 +25,21 @@ bash scripts/load.sh
 ```
 
 Record staging evidence and submit a separate reviewed production promotion. Manually sync production only after approval. Generate representative traffic to the lab service to exercise candidate analysis on subsequent releases. Verify failed canary behavior before permitting production traffic. The first rollout establishes a baseline; it does not exercise the canary steps.
+
+## Verify a release before promotion
+
+Use the digest from a successful **publish** job's step summary, not a mutable tag. Verification builds once, exports a single-image OCI layout using Skopeo, copies it without changing its manifest digest to a disposable loopback-only registry and smoke-tests that exact digest, scans that layout with Trivy, and generates its SPDX SBOM. Only main pushes upload the one-day artifact for publication. The publish job checks the archive checksum and local manifest digest, copies with `--preserve-digests`, and checks the registry manifest digest before signing. A Docker configuration ID is not a registry manifest digest; the loopback registry is HTTP only, carries no credentials and is stopped after the smoke test. GHCR access still requires authenticated TLS.
+
+Install Cosign (the workflow pins v2.6.0) and verify both the signature and SPDX attestation against the exact repository workflow identity and GitHub OIDC issuer. For this repository:
+
+```bash
+IMAGE='ghcr.io/farnaznk/production-engineering-platform/reference-api@sha256:REPLACE_WITH_PUBLISHED_DIGEST'
+IDENTITY='https://github.com/FarnazNK/production-engineering-platform/.github/workflows/ci.yml@refs/heads/main'
+ISSUER='https://token.actions.githubusercontent.com'
+cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$IMAGE"
+cosign verify-attestation --type spdxjson --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" "$IMAGE"
+python scripts/promote.py staging "$IMAGE"
+```
+
+Stop if either verification fails. Repeat verification before production promotion and review the staging evidence. For private packages, authenticate using existing scoped registry credentials; never commit them. The local promotion script remains offline and does not itself verify signatures. A successful main push is required to establish evidence for this new release workflow. Public Sigstore keyless signing uses GitHub's existing OIDC identity, with no extra account or signing secret.

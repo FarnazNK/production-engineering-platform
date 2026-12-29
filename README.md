@@ -11,7 +11,7 @@ A Python-based software factory for creating, testing, packaging and releasing m
 ## What it does
 
 - Generates FastAPI services with tests, Dockerfiles and service ownership metadata.
-- Runs automated tests and security scans before publishing container images.
+- Configures automated tests, reference/control-plane image security gates and digest-preserving reference image publication with keyless signatures and an SPDX SBOM.
 - Promotes immutable image digests through staging and production configurations.
 - Defines Kubernetes canary rollouts with Prometheus-based health analysis.
 - Registers services through an authenticated PostgreSQL-backed control plane.
@@ -124,7 +124,7 @@ For request sequences, failure behavior, trust boundaries and exact implementati
 
 ## Verified results
 
-Both verification and image publishing passed in [CI run 48696432084](https://github.com/FarnazNK/production-engineering-platform/actions/runs/48696432084), commit `6121f7d`.
+Historical baseline (before the build-once and signing changes): both verification and image publishing passed in [CI run 48696432084](https://github.com/FarnazNK/production-engineering-platform/actions/runs/48696432084), commit `6121f7d`.
 
 | Check | Result |
 | --- | --- |
@@ -135,6 +135,8 @@ Both verification and image publishing passed in [CI run 48696432084](https://gi
 | Trivy HIGH/CRITICAL vulnerability and secret gates | Passed for reference test and release images |
 | Kubernetes manifest rendering | Passed for staging and production |
 | Scanned image publication | Published to GHCR |
+
+The new OCI artifact transfer, control-plane scan, signature and SBOM attestation gates are configured but are not verified by the historical run above. A successful main push is required to verify publication and signing; PR and manual runs do not publish.
 
 The separate Python suite skips the three database-dependent tests, which run in the PostgreSQL integration step. Statement coverage was 51% in the Python suite and 25% in the separate integration run; these are not combined figures. The push run did not execute the PR-only promotion check.
 
@@ -213,21 +215,21 @@ The browser journey captures desktop and mobile screenshots. With a local Promet
 
 ## Release and security model
 
-1. Review changes and run CI before publishing a scanned reference image.
-2. Promote its immutable digest into staging with `python scripts/promote.py staging IMAGE@sha256:DIGEST`.
+1. Review changes and run CI. The reference image is built once, smoke-tested and scanned as an OCI artifact; the control-plane image has a separate scan gate. Main pushes transfer the verified artifact, preserve and compare its manifest digest, then sign and attest it.
+2. [Verify the signature and SPDX attestation](docs/deployment.md#verify-a-release-before-promotion), then promote its immutable digest into staging with `python scripts/promote.py staging IMAGE@sha256:DIGEST`.
 3. Verify staging and submit a separate production promotion using the same merged staging digest.
 4. Reconcile through Argo CD; subsequent production rollouts use 20% and 50% replica-weighted canaries with candidate-specific Prometheus analysis.
 5. Abort unhealthy rollouts and reconcile an approved recovery change in Git.
 
 The first rollout establishes a baseline. Replace initial image digest placeholders and follow the [deployment guide](docs/deployment.md) before running a cluster lab. Manual CI verification does not publish release images.
 
-Security controls include non-root runtime containers, restricted Kubernetes pod security, dropped capabilities, read-only filesystems, network policies, generated local credentials, parameterized SQL and separate database roles. The cleanup function has a fixed search path, restricted execution and bounded batch size. Reference image publishing is gated on Trivy results. See [SECURITY.md](SECURITY.md).
+Security controls include non-root runtime containers, restricted Kubernetes pod security, dropped capabilities, read-only filesystems, network policies, generated local credentials, parameterized SQL and separate database roles. The cleanup function has a fixed search path, restricted execution and bounded batch size. Reference image publishing is configured to require both image scan gates, matching OCI manifest digests, and Cosign signing and attestation verification for a successful release job. See [SECURITY.md](SECURITY.md).
 
 ## Scope and next steps
 
 This repository is a working engineering reference, not a live production service or a measured enterprise-scale deployment. CI verifies the reference workloads and renders Kubernetes manifests; live gateway integration, canary failure recovery, network-policy enforcement and disaster recovery still require cluster testing. Staging has Gateway API routing; precise production traffic-weighted canaries are not implemented.
 
-Priorities are higher test coverage, independent control-plane image scanning, load benchmarks, production TLS and identity, stronger database provisioning controls, backup/restore exercises, and optional local-model agents. The current single operator token is not multi-tenant authorization. No paid cloud or hosted AI service is required; GitHub-hosted usage is subject to its allowances.
+Priorities are verifying the new main-branch release gates, higher test coverage, load benchmarks, production TLS and identity, stronger database provisioning controls, backup/restore exercises, and optional local-model agents. The current single operator token is not multi-tenant authorization. No paid cloud or hosted AI service is required; GitHub-hosted usage is subject to its allowances.
 
 ## Documentation
 
