@@ -188,6 +188,10 @@ jobs:
           echo "$image@$actual" >> "$GITHUB_STEP_SUMMARY"
           cosign sign --yes "$image@$actual"
           cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$image@$actual"
+          trust=(--certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+          cosign verify "${trust[@]}" "$image@$actual" >/dev/null
+          cosign verify-attestation "${trust[@]}" --type spdxjson "$image@$actual" >/dev/null
+          echo "Verified signature and SPDX attestation for $image@$actual" >> "$GITHUB_STEP_SUMMARY"
   dry-run-publish:
     needs: *release-gates
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run_publish
