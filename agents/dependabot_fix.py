@@ -13,6 +13,7 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 MODELS_URL = "https://models.github.ai/inference/chat/completions"
@@ -160,9 +161,14 @@ class ModelClient:
             try:
                 with self.opener.open(req, timeout=120) as response:
                     data = json.loads(response.read(2_000_000))
-            except Exception as exc:  # fall back to the next free model
-                last = exc
-                record.events.append(f"{model} failed: {type(exc).__name__}")
+            except HTTPError as exc:  # fall back to the next free model
+                detail = redact(exc.read(500).decode(errors="replace"))
+                last = f"{model}: HTTP {exc.code} {detail}"
+                record.events.append(last)
+                continue
+            except (OSError, ValueError) as exc:
+                last = f"{model}: {type(exc).__name__}: {exc}"
+                record.events.append(last)
                 continue
             record.model_seconds += time.monotonic() - started
             usage = data.get("usage") or {}

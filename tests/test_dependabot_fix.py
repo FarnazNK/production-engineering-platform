@@ -200,3 +200,39 @@ def test_eval_cases_fail_before_fix_and_harness_grades(tmp_path):
     cheat = evals.run_case(case, ScriptedModel(reply({"tests/test_client.py": test_file})))
     assert not cheat["passed"]
     assert "1/2 cases passed" in evals.report([result, cheat])
+
+
+class FakeResponse:
+    def __init__(self, body):
+        self.body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self, limit):
+        return self.body
+
+
+class FlakyOpener:
+    def __init__(self):
+        self.models = []
+
+    def open(self, req, timeout):
+        model = json.loads(req.data)["model"]
+        self.models.append(model)
+        if len(self.models) == 1:
+            raise OSError("rate limited")
+        return FakeResponse(json.dumps({"choices": [{"message": {"content": "{}"}}],
+                                        "usage": {"prompt_tokens": 50, "completion_tokens": 5}}).encode())
+
+
+def test_model_client_falls_back_and_records_usage():
+    opener = FlakyOpener()
+    record = loop.RunRecord(pr=1)
+    assert loop.ModelClient("t", opener=opener).complete([], record) == "{}"
+    assert opener.models == list(loop.DEFAULT_MODELS)
+    assert record.model == loop.DEFAULT_MODELS[1] and record.prompt_tokens == 50
+    assert "rate limited" in record.events[0]

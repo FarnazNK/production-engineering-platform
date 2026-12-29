@@ -35,7 +35,7 @@ def run_case(case, client):
         return {"case": case["name"], "passed": passed, "outcome": record.outcome,
                 "attempts": record.attempts, "model": record.model,
                 "tokens": record.prompt_tokens + record.completion_tokens,
-                "seconds": round(record.model_seconds, 1), "reason": record.reason}
+                "seconds": round(record.model_seconds, 1), "reason": record.reason, "events": record.events}
 
 
 def report(results):
@@ -45,6 +45,9 @@ def report(results):
              "| --- | --- | --- | --- | --- | --- | --- |"]
     lines += [f"| {r['case']} | {'yes' if r['passed'] else 'no'} | {r['outcome']} | {r['attempts']} | "
               f"{r['model']} | {r['tokens']} | {r['seconds']} |" for r in results]
+    for r in results:
+        if not r["passed"] and r["reason"]:
+            lines.append(f"\n- {r['case']}: {r['reason'][:300]}")
     lines += ["", "Cost: $0 (GitHub Models free tier)."]
     return "\n".join(lines) + "\n"
 
