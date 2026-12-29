@@ -77,6 +77,8 @@ def test_wrong_fix_gets_test_output_then_gives_up_restored(tmp_path):
     assert record.outcome == "unverified" and record.attempts == 2
     assert (tmp_path / "app" / "shape.py").read_text() == original
     assert "The tests still fail" in model.calls[1][-1]["content"]
+    assert "caused': True" in model.calls[1][-2]["content"]  # the model sees what it tried
+    assert any("test output" in event for event in record.events) and any("edits" in event for event in record.events)
 
 
 def test_find_text_must_occur_exactly_once():

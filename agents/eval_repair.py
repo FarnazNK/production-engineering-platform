@@ -82,7 +82,7 @@ def parse_edits(text, sources):
             raise LoopError(f"{path} would be larger than the review limit")
     changed = [{"path": p, "content": c} for p, c in files.items() if c != sources[p]]
     return {"diagnosis": str(data.get("diagnosis", ""))[:2000], "confidence": data.get("confidence", "low"),
-            "files": changed}
+            "files": changed, "edits": edits}
 
 
 def repair(root, config, client, failure, max_attempts=2):
@@ -113,12 +113,15 @@ def repair(root, config, client, failure, max_attempts=2):
             passed, output = run_tests(root, config["test_command"])
             feedback = "The tests still fail:\n<untrusted>\n" + failure_excerpt(output) + "\n</untrusted>"
             record.events.append(f"attempt {attempt}: tests {'passed' if passed else 'failed'}")
+            if not passed:
+                record.events.append(f"attempt {attempt} test output: " + failure_excerpt(output)[-1500:])
         if passed:
             record.outcome = "verified"
             return record
         for path, text in sources.items():
             Path(root, path).write_text(text)
-        messages += [{"role": "assistant", "content": json.dumps({"diagnosis": proposal["diagnosis"]})},
+        record.events.append(f"attempt {attempt} edits: " + json.dumps(proposal["edits"])[:4000])
+        messages += [{"role": "assistant", "content": json.dumps({"diagnosis": proposal["diagnosis"], "edits": proposal["edits"]})},
                      {"role": "user", "content": feedback + "\nThe files are back to how they were. Return a corrected JSON reply."}]
     record.outcome, record.reason = "unverified", "no change passed the tests with every check kept"
     return record
