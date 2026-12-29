@@ -11,14 +11,26 @@ spec:
       labels: {app: reference-api}
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 35
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
+        fsGroup: 65532
         seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - name: drain-state
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
       containers:
         - name: api
           image: factory-reference-api
           ports: [{name: http, containerPort: 8080}]
+          volumeMounts:
+            - name: drain-state
+              mountPath: /run/factory
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-ec", "touch /run/factory/draining; sleep 10"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

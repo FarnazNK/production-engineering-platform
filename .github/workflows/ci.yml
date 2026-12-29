@@ -86,8 +86,15 @@ jobs:
           skopeo inspect --raw --tls-verify=false "docker://$local_image:tested" > "$RUNNER_TEMP/smoke-manifest.json"
           cmp "$RUNNER_TEMP/reference-manifest.json" "$RUNNER_TEMP/smoke-manifest.json"
           docker pull "$local_image@$digest"
-          docker run -d --rm --pull never --name factory-smoke -p 127.0.0.1:8080:8080 "$local_image@$digest"
+          docker run -d --rm --pull never --read-only --name factory-smoke \
+            --tmpfs /run/factory:rw,noexec,nosuid,nodev,uid=65532,gid=65532,mode=0700 \
+            -p 127.0.0.1:8080:8080 "$local_image@$digest"
           curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/api/v1/ping
+          curl --max-time 5 --fail http://127.0.0.1:8080/readyz
+          docker exec factory-smoke /bin/sh -ec 'touch /run/factory/draining; sleep 0'
+          test "$(curl --max-time 5 -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/readyz)" = 503
+          curl --max-time 5 --fail http://127.0.0.1:8080/healthz
+          curl --max-time 5 --fail http://127.0.0.1:8080/api/v1/ping
       - name: Scan exact reference OCI image
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
         with:

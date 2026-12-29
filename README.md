@@ -91,7 +91,7 @@ flowchart TB
     OPS -->|"Review release / recovery"| CD
 ```
 
-Production analysis checks the candidate request count, error ratio and slow-request ratio. The configured thresholds are at least 20 requests in the measurement window, at most 1% errors and at most 5% slow requests. Canary weights control replicas, not exact traffic percentages. The gateway manifests are staging-only and applied separately. These are deployment configurations, not a live cluster diagram.
+Both workload manifests configure a preStop drain marker and a 35-second termination grace period. Readiness returns 503 while the marker exists; liveness stays independent. Production analysis checks the candidate request count, error ratio and slow-request ratio. The configured thresholds are at least 20 requests in the measurement window, at most 1% errors and at most 5% slow requests. Canary weights control replicas, not exact traffic percentages. The gateway manifests are staging-only and applied separately. These are deployment configurations, not a live cluster diagram.
 
 ### 3. Local control plane and data security
 
@@ -136,7 +136,7 @@ Historical baseline (before the build-once and signing changes): both verificati
 | Kubernetes manifest rendering | Passed for staging and production |
 | Scanned image publication | Published to GHCR |
 
-The new OCI artifact transfer, control-plane scan, signature and SBOM attestation gates are configured but are not verified by the historical run above. A successful main push is required to verify publication and signing; PR and manual runs do not publish.
+Phase 1 verification passed in [PR CI run 52452142307](https://github.com/FarnazNK/production-engineering-platform/actions/runs/52452142307): 16 Python tests passed (3 database tests skipped, 51% statement coverage), 3 PostgreSQL integration tests passed (25% coverage), Playwright, digest-based container smoke testing, both Trivy gates, SPDX SBOM generation and manifest rendering passed. Main-only artifact transfer, publication and signing are not verified by this PR run. The drain test and updated smoke checks require a subsequent passing run.
 
 The separate Python suite skips the three database-dependent tests, which run in the PostgreSQL integration step. Statement coverage was 51% in the Python suite and 25% in the separate integration run; these are not combined figures. The push run did not execute the PR-only promotion check.
 
@@ -227,7 +227,7 @@ Security controls include non-root runtime containers, restricted Kubernetes pod
 
 ## Scope and next steps
 
-This repository is a working engineering reference, not a live production service or a measured enterprise-scale deployment. CI verifies the reference workloads and renders Kubernetes manifests; live gateway integration, canary failure recovery, network-policy enforcement and disaster recovery still require cluster testing. Staging has Gateway API routing; precise production traffic-weighted canaries are not implemented.
+This repository is a working engineering reference, not a live production service or a measured enterprise-scale deployment. CI verifies the reference workloads and renders Kubernetes manifests; live drain timing and in-flight request behavior, gateway integration, canary failure recovery, network-policy enforcement and disaster recovery still require cluster testing. Staging has Gateway API routing; precise production traffic-weighted canaries are not implemented.
 
 Priorities are verifying the new main-branch release gates, higher test coverage, load benchmarks, production TLS and identity, stronger database provisioning controls, backup/restore exercises, and optional local-model agents. The current single operator token is not multi-tenant authorization. No paid cloud or hosted AI service is required; GitHub-hosted usage is subject to its allowances.
 

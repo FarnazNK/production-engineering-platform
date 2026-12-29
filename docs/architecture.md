@@ -80,6 +80,7 @@ Duplicate service names also return 409. Connection or database errors return 50
 | Database unavailable / pool exhausted | Control-plane readiness or registration returns 503 | API implementation; missing configuration tested, live outage exercise still needed |
 | Concurrent duplicate request | Atomic stored response or conflict | PostgreSQL integration tests |
 | Expired key | Reuse allowed, original service records retained | Integration tests |
+| Pod termination | preStop marks readiness unavailable, waits 10 seconds, then Uvicorn drains | Unit/container checks configured; live endpoint propagation and request continuity need cluster testing |
 | Candidate lacks traffic or exceeds error / slow thresholds | Canary analysis fails | Manifest rendering verified; live failure exercise needed |
 | Missing or invalid triage telemetry | Insufficient evidence; no automatic remediation | Agent tests and implementation |
 | Gateway or network isolation failure | Operator investigation | Live gateway and CNI enforcement not yet verified |

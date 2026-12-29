@@ -43,3 +43,9 @@ python scripts/promote.py staging "$IMAGE"
 ```
 
 Stop if either verification fails. Repeat verification before production promotion and review the staging evidence. For private packages, authenticate using existing scoped registry credentials; never commit them. The local promotion script remains offline and does not itself verify signatures. A successful main push is required to establish evidence for this new release workflow. Public Sigstore keyless signing uses GitHub's existing OIDC identity, with no extra account or signing secret.
+
+## Pod drain and termination
+
+Both overlays use an exec preStop hook: `touch /run/factory/draining; sleep 10`. The Alpine image provides BusyBox touch and sleep; CI invokes both inside the non-root, read-only reference container and checks readiness, liveness and the API while draining. A 1 MiB memory-backed emptyDir at /run/factory is the only added writable mount, with fsGroup 65532 so the non-root process and hook can write the marker. Startup clears a stale marker after a container restart. The hook is portable across Kubernetes versions that support exec lifecycle hooks, unlike native sleep hooks which depend on the target version.
+
+The marker immediately makes /readyz return 503 without disabling liveness or active requests. The 10-second delay allows endpoint removal to propagate before Kubernetes sends SIGTERM. Uvicorn then has up to 10 seconds for graceful shutdown; the pod's 35-second grace period includes both phases and 15 seconds of margin. The delay is a lab starting point, not a guaranteed propagation bound. During cluster testing, generate representative traffic, delete a ready pod or update a Rollout, observe EndpointSlice readiness/terminating conditions and measure dropped or incomplete requests. Tune the delay and grace period from measured propagation and request duration. CI checks marker behavior and renders manifests, not actual cluster termination timing.

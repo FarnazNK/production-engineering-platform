@@ -1,6 +1,7 @@
 """Stateless reference service with request-level metrics."""
 from contextlib import asynccontextmanager
 import os
+from pathlib import Path
 import time
 
 from fastapi import FastAPI, Request, Response
@@ -8,9 +9,16 @@ from fastapi.responses import HTMLResponse
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
 
 
-def create_app() -> FastAPI:
+DRAIN_FILE = Path("/run/factory/draining")
+
+
+def create_app(drain_file: Path = DRAIN_FILE) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app):
+        # emptyDir survives a container restart within the same pod.
+        # Remove a stale marker before accepting traffic on startup.
+        if drain_file.exists():
+            drain_file.unlink()
         app.state.ready = True
         try:
             yield
@@ -50,7 +58,7 @@ def create_app() -> FastAPI:
 
     @app.get("/readyz")
     def readiness(request: Request):
-        if not request.app.state.ready:
+        if not request.app.state.ready or drain_file.exists():
             return Response(status_code=503)
         return {"status": "ready"}
 
