@@ -6,8 +6,6 @@
 
 [![Factory CI](https://github.com/FarnazNK/production-engineering-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FarnazNK/production-engineering-platform/actions/workflows/ci.yml)
 
-![Production engineering pipeline illustration](docs/images/production-pipeline.svg)
-
 ---
 
 ## At a glance
