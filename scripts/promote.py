@@ -30,8 +30,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('environment', choices=['staging', 'production'])
     parser.add_argument('image')
+    parser.add_argument("--service-path", type=Path, default=ROOT)
     args = parser.parse_args()
     try:
-        promote(ROOT, args.environment, args.image)
+        promote(args.service_path, args.environment, args.image)
     except ValueError as exc:
         parser.error(str(exc))

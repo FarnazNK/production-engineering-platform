@@ -1,17 +1,55 @@
 name: Factory CI
 on:
   workflow_dispatch:
+    inputs:
+      dry_run_publish:
+        description: Validate the release artifact without publishing
+        type: boolean
+        default: false
   pull_request:
   push:
     branches: [main]
 permissions:
   contents: read
 jobs:
-  verify:
+  # Begin platform sample
+  # Used by factory/cli.py to build generated service pipelines. Do not remove.
+  sample:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Exercise standalone scaffold
+        run: |
+          python -m factory.cli new-service demo-api --owner platform --destination "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/demo-api"
+          python -m pip install -r requirements-dev.txt
+          python -m pip check
+          python -m pytest -q
+          kubectl kustomize deploy/staging >/tmp/demo-staging.yaml
+          kubectl kustomize deploy/production >/tmp/demo-production.yaml
+          docker build --pull -t demo-api .
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: demo-api
+          format: table
+          exit-code: 1
+          severity: HIGH,CRITICAL
+          scanners: vuln,secret
+          cache: 'false'
+  # End platform sample
+  verify:
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -20,10 +58,11 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: python3 scripts/check_promotion.py "$BASE_SHA"
-      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - run: python -m pip install -r requirements-dev.txt
+      # Begin platform checks
       - run: python -m pip install -r requirements-control.txt
       - run: python -m pip check
       - name: Verify PostgreSQL migrations and concurrent idempotency
@@ -58,62 +97,109 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/healthz
           python -m agents.browser
-      - run: python -m pytest -q --cov=factory --cov=agents --cov-report=term-missing --cov-report=xml:coverage.xml
+      - run: python -m pytest -q --cov-fail-under=66 --cov=factory --cov=agents --cov-report=term-missing --cov-report=xml:coverage.xml
       - run: python -m compileall -q factory scripts agents migrations
-      - name: Build and smoke test container
-        run: |
-          docker build --pull --build-arg VERSION="$GITHUB_SHA" -t factory-test .
-          docker run -d --rm --name factory-test -p 127.0.0.1:8080:8080 factory-test
-          trap 'docker stop factory-test' EXIT
-          curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/api/v1/ping
-      - name: Scan test image
-        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
+      - name: Build control plane
+        run: docker build --pull -f Dockerfile.control -t factory-control .
+      - name: Scan control plane
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: factory-test
+          image-ref: factory-control
           format: table
           exit-code: 1
           severity: HIGH,CRITICAL
           scanners: vuln,secret
           cache: 'false'
+      # End platform checks
+      - run: sha256sum --check schemas/spdx.sha256
+      - id: image
+        uses: ./.github/actions/verify-image
       - name: Render manifests
         run: |
           kubectl kustomize deploy/staging >/tmp/staging.yaml
           kubectl kustomize deploy/production >/tmp/production.yaml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && inputs.dry_run_publish)
+        with:
+          name: verified-image
+          path: |
+            release/
+            sbom.spdx.json
+            schemas/
+          if-no-files-found: error
+          retention-days: 1
   publish:
-    needs: verify
+    # Begin platform dependency
+    needs: &release-gates [sample, verify]
+    # End platform dependency
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
       packages: write
+      id-token: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - &download-image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - name: Build release image
+          name: verified-image
+      - &install-cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - &verify-release
+        name: Verify OCI digest and SPDX document
+        env:
+          EXPECTED: ${{ needs.verify.outputs.digest }}
         run: |
-          docker build --pull --build-arg VERSION="$GITHUB_SHA" -t factory-release .
-          docker run -d --rm --name release-test -p 127.0.0.1:8080:8080 factory-release
-          trap 'docker stop release-test' EXIT
-          curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/api/v1/ping
-      - name: Scan release image
-        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8
-        with:
-          image-ref: factory-release
-          format: table
-          exit-code: 1
-          severity: HIGH,CRITICAL
-          scanners: vuln,secret
-          cache: 'false'
-      - name: Publish scanned image
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y skopeo python3-jsonschema
+          cosign version
+          digest=$(skopeo inspect --raw oci:release:tested | skopeo manifest-digest /dev/stdin)
+          test "$digest" = "$EXPECTED"
+          test -s sbom.spdx.json
+          sha256sum --check schemas/spdx.sha256
+          /usr/bin/python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          import jsonschema
+
+          document = json.loads(Path("sbom.spdx.json").read_text())
+          schema = json.loads(Path("schemas/spdx-schema.json").read_text())
+          jsonschema.validate(document, schema)
+          if document["spdxVersion"] != "SPDX-2.3" or not document.get("packages"):
+              raise SystemExit("Expected an SPDX 2.3 package inventory")
+          PYTHON
+          echo "Validated SPDX and scanned manifest $digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish, sign and attest the scanned manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EXPECTED: ${{ needs.verify.outputs.digest }}
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}/reference-api"
-          docker tag factory-release "$image:$GITHUB_SHA"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          docker push "$image:$GITHUB_SHA"
-          docker inspect --format '{{index .RepoDigests 0}}' "$image:$GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          skopeo copy --preserve-digests oci:release:tested "docker://$image:$GITHUB_SHA"
+          actual=$(skopeo inspect --raw "docker://$image:$GITHUB_SHA" | skopeo manifest-digest /dev/stdin)
+          test "$actual" = "$EXPECTED"
+          echo "$image@$actual" >> "$GITHUB_STEP_SUMMARY"
+          cosign sign --yes "$image@$actual"
+          cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$image@$actual"
+          trust=(--certificate-identity "https://github.com/$GITHUB_WORKFLOW_REF" --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+          cosign verify "${trust[@]}" "$image@$actual" >/dev/null
+          cosign verify-attestation "${trust[@]}" --type spdxjson "$image@$actual" >/dev/null
+          echo "Verified signature and SPDX attestation for $image@$actual" >> "$GITHUB_STEP_SUMMARY"
+  dry-run-publish:
+    needs: *release-gates
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run_publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - *download-image
+      - *install-cosign
+      - *verify-release

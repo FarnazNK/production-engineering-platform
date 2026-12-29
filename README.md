@@ -1,163 +1,79 @@
 # Production Engineering Platform
 
-A Python-based software factory for creating, testing, packaging and releasing microservices, with Kubernetes delivery and production monitoring.
+**A toolkit for creating a new web service and shipping it safely.** It tests the code, scans it for security problems and releases it gradually, so a bad update is caught before it reaches every user. I built it to practise production engineering end to end using only free, self-hosted tools.
 
-**Python · FastAPI · Docker · Kubernetes · GitHub Actions · Argo CD · PostgreSQL · Prometheus**
+**Python · FastAPI · Docker · Kubernetes · GitHub Actions · Argo CD · Argo Rollouts · PostgreSQL · Prometheus · Playwright · Trivy**
 
 [![Factory CI](https://github.com/FarnazNK/production-engineering-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FarnazNK/production-engineering-platform/actions/workflows/ci.yml)
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Verified results](#verified-results) · [Source code](#engineering-details)
+---
 
-## What it does
+## At a glance
 
-- Generates FastAPI services with tests, Dockerfiles and service ownership metadata.
-- Runs automated tests and security scans before publishing container images.
-- Promotes immutable image digests through staging and production configurations.
-- Defines Kubernetes canary rollouts with Prometheus-based health analysis.
-- Registers services through an authenticated PostgreSQL-backed control plane.
-- Automates browser checks and read-only incident triage.
+| | |
+| --- | --- |
+| **What it is** | A platform engineering reference: service generator, CI/CD pipeline, Kubernetes delivery, monitoring and a small control plane |
+| **Problem it addresses** | Teams need a repeatable, safe way to go from "new service" to "running in production" |
+| **My role** | Sole designer and developer |
+| **Status** | Working and tested on GitHub Actions; Kubernetes configurations are ready for a lab cluster. |
+| **Cost to run** | Free: no paid cloud services required |
 
-Built as a local, self-hosted engineering reference for platform engineering, DevOps and SRE. No paid cloud infrastructure is required.
+## Skills demonstrated
 
-## Architecture
+- **CI/CD pipelines**: GitHub Actions with automated tests, container builds, security scanning and gated image publishing
+- **Kubernetes**: staging and production environments, canary releases, network policies, pod security hardening
+- **Safe releases**: automated canary analysis that checks error rates and slow requests before a new version goes further
+- **Infrastructure security**: non-root, read-only containers; least-privilege database roles; vulnerability and secret scanning; pinned dependencies
+- **Backend engineering**: FastAPI services, PostgreSQL, database migrations, protection against duplicate requests
+- **Observability**: Prometheus metrics, alerts and an automated health-triage tool
+- **Testing**: unit, database integration, browser (Playwright) and container smoke tests
+- **GitOps**: Argo CD with reviewed, Git-driven deployments
 
-The factory has three separate execution areas: **CI and release management**, **Kubernetes workload delivery**, and **a local service registry**. Git is the source of deployment configuration; GHCR stores container images. The local registry records service metadata and does not trigger builds or deployments.
-
-### 1. Build and release control
-
-```mermaid
-flowchart TB
-    DEV["Developer / reviewer"]
-    CLI["Python CLI<br/>Generate FastAPI service"]
-    GIT["GitHub repository<br/>Source code + deployment manifests"]
-    CI["GitHub Actions<br/>Pytest · PostgreSQL tests · Playwright"]
-    SCAN["Docker build + Trivy security gate"]
-    REG["GHCR<br/>Immutable reference image"]
-    PROM["Promotion script + reviewed PRs<br/>Staging first, same digest in production"]
-    ARGO["Argo CD<br/>Manual sync"]
-    K8S["Kubernetes<br/>Staging + production configurations"]
-    DEV --> CLI
-    CLI -->|"Commit generated files"| GIT
-    GIT -->|"Push / PR"| CI
-    CI --> SCAN
-    SCAN -->|"Passing main build"| REG
-    REG -->|"Published digest"| PROM
-    DEV -->|"Review staging evidence"| PROM
-    PROM -->|"Update Kustomize image digest"| GIT
-    GIT -->|"Desired state"| ARGO
-    ARGO -->|"Apply manifests"| K8S
-    REG -->|"Kubelet pulls image"| K8S
-```
-
-CI builds the reference application, not every generated service automatically. The promotion script updates desired state in Git; it does not deploy or verify live health. See [release workflow](#release-and-security-model).
-
-### 2. Kubernetes runtime and monitoring
+## How it works
 
 ```mermaid
-flowchart TB
-    USER["HTTP client"]
-    INTERNAL["Internal production client"]
-    OPS["Operator"]
-    CD["Argo CD / manual sync"]
-    subgraph STAGE["factory-staging namespace"]
-        GW["Envoy Gateway HTTPRoute<br/>/api/v1 and /ui"]
-        SS["ClusterIP Service :8080"]
-        SD["FastAPI Deployment<br/>2 configured replicas"]
-        GW --> SS --> SD
-    end
-    subgraph PROD["factory-production namespace"]
-        PS["ClusterIP Service :8080"]
-        ST["Stable FastAPI pods"]
-        CA["Candidate FastAPI pods"]
-        R["Argo Rollouts controller"]
-        PS --> ST
-        PS --> CA
-        R -->|"Manage replica counts"| ST
-        R -->|"20% then 50% canary"| CA
-    end
-    subgraph OBS["Monitoring / operator tools"]
-        PM["Prometheus"]
-        TR["Python triage CLI<br/>Read-only recommendations"]
-    end
-    USER --> GW
-    INTERNAL --> PS
-    CD --> SD
-    CD --> R
-    PM -->|"Scrape /metrics via PodMonitor"| ST
-    PM -->|"Scrape /metrics via PodMonitor"| CA
-    R -->|"Query candidate metrics"| PM
-    TR -->|"Query via local port-forward"| PM
-    TR -->|"Recommendations"| OPS
-    OPS -->|"Review release / recovery"| CD
+flowchart LR
+    A["1. Generate<br/>a new service"] --> B["2. Test & scan<br/>GitHub Actions + Trivy"]
+    B --> C["3. Publish<br/>container image"]
+    C --> D["4. Staging<br/>reviewed release"]
+    D --> E["5. Production<br/>gradual canary rollout"]
+    E --> F["6. Monitor<br/>Prometheus checks"]
+    F -->|"Unhealthy?<br/>Stop the rollout"| E
 ```
 
-Production analysis checks the candidate request count, error ratio and slow-request ratio. The configured thresholds are at least 20 requests in the measurement window, at most 1% errors and at most 5% slow requests. Canary weights control replicas, not exact traffic percentages. The gateway manifests are staging-only and applied separately. These are deployment configurations, not a live cluster diagram.
+1. **Generate** a new service with one command. It comes with its own tests, release pipeline, monitoring and Kubernetes setup.
+2. **Test and scan** the service. The pipeline blocks releases if tests fail or the security scan finds serious problems.
+3. **Publish** only the image that passed those checks. The pipeline signs it so teams can verify its origin and attaches a list of the software inside.
+4. **Try it in staging** first. A reviewer checks the proposed release in Git before the team deploys it.
+5. **Roll out gradually** in production. The same image runs on 20% of the service instances, then 50%, with health checks between steps.
+6. **Monitor** the new version. The rollout stops if errors exceed 1% or more than 5% of requests take longer than half a second.
 
-### 3. Local control plane and data security
+A separate **control plane** records which services exist. It uses token authentication and PostgreSQL, and safely handles repeated requests, so a retried call never creates a duplicate.
 
-```mermaid
-flowchart TB
-    CLIENT["Local operator<br/>Bearer token + Idempotency-Key"]
-    subgraph COMPOSE["Docker Compose — private network"]
-        API["FastAPI control plane<br/>Host loopback :8081"]
-        POOL["psycopg pool<br/>1–8 connections"]
-        MIG["Alembic + role provisioning<br/>One-time migration job"]
-        CLEAN["Hourly cleanup worker"]
-        FN["Bounded database function<br/>Execute-only permission"]
-        subgraph DB["PostgreSQL :5432 — no published host port"]
-            S[("services")]
-            I[("idempotency_keys")]
-        end
-        API --> POOL
-        POOL -->|"Runtime role: SELECT / INSERT"| S
-        POOL -->|"Runtime role: SELECT / INSERT / UPDATE"| I
-        MIG -->|"Owner: schema + grants"| DB
-        CLEAN --> FN
-        FN -->|"Delete expired keys only"| I
-    end
-    CLIENT -->|"POST /api/v1/services"| API
-```
-
-Registration and its idempotency response are committed atomically. The reference FastAPI workload is stateless and does not depend on this database. See [data lifecycle](docs/data.md).
-
-For request sequences, failure behavior, trust boundaries and exact implementation links, see the [detailed architecture guide](docs/architecture.md).
+More detail: [architecture and component interactions](docs/architecture.md).
 
 ## Verified results
 
-Both verification and image publishing passed in [CI run 48696432084](https://github.com/FarnazNK/production-engineering-platform/actions/runs/48696432084), commit `6121f7d`.
-
 | Check | Result |
 | --- | --- |
-| Python test suite | 16 passed |
-| PostgreSQL integration tests | 3 passed |
-| Playwright browser journey | Passed |
-| Reference container smoke tests | Passed |
-| Trivy HIGH/CRITICAL vulnerability and secret gates | Passed for reference test and release images |
-| Kubernetes manifest rendering | Passed for staging and production |
-| Scanned image publication | Published to GHCR |
+| Python test suite | 42 passed, 6 database tests run separately |
+| PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed |
+| Playwright browser journey (desktop and mobile) | Passed |
+| Generated demo service | 4 passed, image built and both overlays rendered |
+| Read-only reference container smoke test | Passed |
+| Trivy HIGH/CRITICAL vulnerability and secret scans (reference, control plane, demo) | Passed |
+| Kubernetes configuration rendering (staging and production) | Passed |
+| [First signed release on main](https://github.com/FarnazNK/production-engineering-platform/actions/runs/52583420791) | Published the tested image and verified its signature and software inventory (SPDX) |
 
-The separate Python suite skips the three database-dependent tests, which run in the PostgreSQL integration step. Statement coverage was 51% in the Python suite and 25% in the separate integration run; these are not combined figures. The push run did not execute the PR-only promotion check.
+The first public image has digest `sha256:6708ab384d24bc037c23a0e45e96d18315e3eeafed0a54d6aca3a935043de344`. To check who signed it, run this with Cosign.
 
-## Engineering details
-
-| Area | Implementation and source |
-| --- | --- |
-| Service creation | [CLI generator](factory/cli.py), FastAPI scaffold, tests, catalog metadata |
-| Reference service | [FastAPI application](factory/api.py), versioned endpoints, health checks and route/status metrics |
-| Control plane | [Registration API](factory/control.py), bearer authentication, bounded connection pool, database-aware readiness |
-| Data integrity | [Idempotency store](factory/idempotency.py), transactional deduplication, 24-hour expiration, concurrent request handling |
-| Database security | [Role provisioning](factory/database_roles.py), [Alembic revisions](migrations/versions/), execute-only expiry cleanup |
-| Testing | [Unit and integration tests](tests/), Playwright browser journey, container smoke tests |
-| CI/CD | [GitHub Actions](.github/workflows/ci.yml), Trivy, digest-based [promotion](scripts/promote.py), PR promotion validation |
-| Deployment | [Staging](deploy/staging/), [production](deploy/production/), [Argo CD](gitops/), [Envoy Gateway](deploy/gateway/) |
-| Reliability | [Prometheus alerts and configuration](deploy/observability/), candidate-specific canary analysis, [read-only triage](agents/production.py) |
-| Operations | [Runbooks](docs/operations.md), incident investigation and reviewed rollback procedures |
-
-The control plane uses separate database owner, runtime and cleanup logins. The runtime pool holds one to eight connections with bounded waits and statement timeouts. Registration writes and stored idempotency responses commit in the same transaction. Replays return the original result; conflicting requests return HTTP 409 within the retention window. Hourly cleanup removes at most 1,000 expired records per execution using a restricted database function.
+```bash
+cosign verify --certificate-identity https://github.com/FarnazNK/production-engineering-platform/.github/workflows/ci.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/farnaznk/production-engineering-platform/reference-api@sha256:6708ab384d24bc037c23a0e45e96d18315e3eeafed0a54d6aca3a935043de344
+```
 
 ## Quick start
 
-Requirements: Python 3.13 and Git; Docker Compose for the database-backed control plane.
+Requirements: Python 3.13 and Git. Docker Compose for the control plane.
 
 ```bash
 git clone https://github.com/FarnazNK/production-engineering-platform.git
@@ -169,15 +85,9 @@ python -m pytest -q
 python -m uvicorn factory.api:app --host 127.0.0.1 --port 8080
 ```
 
-Open [API documentation](http://127.0.0.1:8080/docs) or the [reference interface](http://127.0.0.1:8080/ui).
+Then open the [API docs](http://127.0.0.1:8080/docs) or the [status page](http://127.0.0.1:8080/ui).
 
-```bash
-curl --fail http://127.0.0.1:8080/readyz
-curl --fail http://127.0.0.1:8080/api/v1/ping
-curl --fail http://127.0.0.1:8080/metrics
-```
-
-### Generate a service
+**Generate a new service**
 
 ```bash
 python -m factory.cli new-service orders-api --owner platform
@@ -186,55 +96,69 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The generator writes local files only. It does not create remote repositories or deploy workloads.
+Use the generated directory as a standalone repository for GitHub Actions.
+For optional registration, start the control plane and export `FACTORY_CONTROL_URL=http://127.0.0.1:8081`
+and your local `FACTORY_CONTROL_TOKEN`. Add `--register` to the generation command.
 
-### Start the control plane
-
-From the repository root, for a new local installation:
+**Start the control plane**
 
 ```bash
 python scripts/local_secrets.py
 docker compose up --build
 ```
 
-The migration job provisions the restricted database roles before startup. The control plane listens on localhost:8081; PostgreSQL is not exposed on a host port. Service registration requires a bearer token and an `Idempotency-Key` header. See [data lifecycle](docs/data.md) for API configuration, existing-installation upgrades and integration tests.
+The control plane runs on `localhost:8081`. The database is not exposed outside Docker.
 
-### Run operational automation
-
-With the reference API running on localhost:8080:
+**Run the automation tools**
 
 ```bash
 python -m pip install -r requirements-browser.txt
 python -m playwright install chromium
-python -m agents.browser
+python -m agents.browser        # browser check with desktop and mobile screenshots
+python -m agents.production     # read-only health triage (needs Prometheus port-forward)
 ```
 
-The browser journey captures desktop and mobile screenshots. With a local Prometheus port-forward configured, run `python -m agents.production` for read-only metrics triage. Both agents are deterministic Python automation, not LLM agents. See [agent configuration](docs/agents.md).
+Both tools are deterministic Python scripts, not AI agents.
 
-## Release and security model
+## Engineering highlights
 
-1. Review changes and run CI before publishing a scanned reference image.
-2. Promote its immutable digest into staging with `python scripts/promote.py staging IMAGE@sha256:DIGEST`.
-3. Verify staging and submit a separate production promotion using the same merged staging digest.
-4. Reconcile through Argo CD; subsequent production rollouts use 20% and 50% replica-weighted canaries with candidate-specific Prometheus analysis.
-5. Abort unhealthy rollouts and reconcile an approved recovery change in Git.
+- **Test coverage** — CI measures line coverage over `factory` and `agents` in two separate runs. The Python suite reached 67.15% with a 66% floor. Integration tests reached 19.95% using runtime and cleanup roles in a disposable PostgreSQL 17 database.
+- **Build-once publishing** — CI smoke-tests and scans one OCI image. Skopeo preserves its digest during upload to GHCR. CI compares the registry digest with the scanned digest before Cosign keyless signing via GitHub OIDC and SPDX SBOM attestation. [Workflow](.github/workflows/ci.yml)
+- **Graceful shutdown** — The `preStop` hook sends SIGUSR1 to fail readiness and waits 10 seconds for endpoint updates before SIGTERM. Two failed probes at two-second intervals fit inside that window. [Deployment](docs/deployment.md)
+- **Slow-request analysis** — The canary check subtracts the cumulative 0.5-second histogram bucket increase from the total count increase and divides by the total increase to estimate the share of slow requests over five minutes. Missing data fails the gate. [Analysis](deploy/production/analysis.yaml)
+- **Duplicate-safe registration**: idempotency keys with payload fingerprints. The write and the stored response commit in a single transaction, and this is tested under concurrent requests. [Source](factory/idempotency.py)
+- **Least-privilege database access**: separate owner, runtime and cleanup roles. Cleanup runs through a restricted function with a fixed search path and a bounded batch size. [Source](factory/database_roles.py), [migrations](migrations/versions/)
+- **Canary analysis scoped to the new version**: Prometheus metrics are labelled by rollout hash, so the new version is judged on its own traffic. Missing data counts as a failure. [Rollout](deploy/production/rollout.yaml), [analysis](deploy/production/analysis.yaml)
+- **Promotion guardrails**: production must use the exact image digest already merged to staging, and CI checks this on every pull request. [Source](scripts/promote.py), [check](scripts/check_promotion.py)
+- **Supply chain**: GitHub Actions pinned by commit hash, no persisted credentials, scan-gated publishing. [Workflow](.github/workflows/ci.yml)
 
-The first rollout establishes a baseline. Replace initial image digest placeholders and follow the [deployment guide](docs/deployment.md) before running a cluster lab. Manual CI verification does not publish release images.
+## Project structure
 
-Security controls include non-root runtime containers, restricted Kubernetes pod security, dropped capabilities, read-only filesystems, network policies, generated local credentials, parameterized SQL and separate database roles. The cleanup function has a fixed search path, restricted execution and bounded batch size. Reference image publishing is gated on Trivy results. See [SECURITY.md](SECURITY.md).
+```
+factory/        Reference API, service generator, control plane, database logic
+agents/         Browser check and production triage tools
+deploy/         Kubernetes configuration: staging, production, gateway, monitoring
+migrations/     Database schema migrations (Alembic)
+scripts/        Release promotion, smoke and load tests
+tests/          Unit and integration tests
+docs/           Architecture, deployment, operations and runbooks
+```
 
-## Scope and next steps
+## What I'd build next
 
-This repository is a working engineering reference, not a live production service or a measured enterprise-scale deployment. CI verifies the reference workloads and renders Kubernetes manifests; live gateway integration, canary failure recovery, network-policy enforcement and disaster recovery still require cluster testing. Staging has Gateway API routing; precise production traffic-weighted canaries are not implemented.
+- Demonstrate a failed canary being stopped automatically on a live cluster
+- Measure zero-downtime rollouts and network-policy enforcement in a lab cluster
+- Move generated-service files to dedicated templates
+- Plan an optional Terraform setup for AWS EKS and RDS, with TLS and stronger identity. No AWS infrastructure is deployed. The project stays free to run locally.
 
-Priorities are higher test coverage, independent control-plane image scanning, load benchmarks, production TLS and identity, stronger database provisioning controls, backup/restore exercises, and optional local-model agents. The current single operator token is not multi-tenant authorization. No paid cloud or hosted AI service is required; GitHub-hosted usage is subject to its allowances.
+The full plan is in the [engineering roadmap](docs/roadmap.md).
 
 ## Documentation
 
-- [Architecture and component interactions](docs/architecture.md)
+- [Architecture](docs/architecture.md)
 - [Kubernetes deployment](docs/deployment.md)
 - [Gateway and load balancing](docs/gateway.md)
 - [Database migrations and idempotency](docs/data.md)
 - [Browser and production automation](docs/agents.md)
 - [Operations and incident response](docs/operations.md)
-- [Engineering roadmap](docs/roadmap.md)
+- [Security policy](SECURITY.md)

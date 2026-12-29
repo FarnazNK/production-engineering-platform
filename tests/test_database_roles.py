@@ -6,7 +6,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from factory.control import app
-from factory.idempotency import cleanup_expired
+from factory.idempotency import cleanup_expired, register_service
 
 RUNTIME = os.getenv("FACTORY_TEST_DATABASE_URL")
 ADMIN = os.getenv("FACTORY_TEST_ADMIN_URL")
@@ -58,3 +58,27 @@ def test_api_replay_conflict_expiry_cleanup(monkeypatch):
         with psycopg.connect(ADMIN) as connection:
             assert connection.execute("SELECT count(*) FROM idempotency_keys WHERE key=%s", (key,)).fetchone()[0] == 0
             assert connection.execute("SELECT count(*) FROM services WHERE name IN (%s,%s)", (payload["name"], different["name"])).fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("limit", [0, 1001])
+def test_cleanup_bounds(limit):
+    with psycopg.connect(CLEANUP) as connection, pytest.raises(ValueError):
+        cleanup_expired(connection, limit)
+
+
+def test_cleanup_preserves_live_keys_and_limits_batch():
+    keys = [uuid4().hex for _ in range(3)]
+    with psycopg.connect(RUNTIME) as runtime:
+        for key in keys:
+            register_service(runtime, principal="batch", key=key, name="svc-" + key, owner="platform")
+    with psycopg.connect(ADMIN) as admin:
+        admin.execute(
+            "UPDATE idempotency_keys SET expires_at=now()-interval '1 hour' WHERE key=ANY(%s)",
+            (keys[:2],),
+        )
+    with psycopg.connect(CLEANUP) as cleanup:
+        assert cleanup_expired(cleanup, 1) == 1
+        assert cleanup_expired(cleanup, 1000) == 1
+    with psycopg.connect(ADMIN) as admin:
+        remaining = admin.execute("SELECT key FROM idempotency_keys WHERE key=ANY(%s)", (keys,))
+        assert remaining.fetchall() == [(keys[2],)]

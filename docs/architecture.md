@@ -1,12 +1,17 @@
 # Architecture and component interactions
 
-This guide describes the repository as implemented, distinguishing runnable local software, CI-verified behavior and Kubernetes desired state. The three architecture diagrams in the [README](../README.md#architecture) show separate execution areas.
+The generator uses the reference API and tests as templates. It includes the
+Dockerfile, verification action, release workflow, promotion scripts and
+Kustomize overlays in each standalone service. The platform sample job
+generates a disposable demo, runs its tests, renders both overlays and builds
+and scans its image. Publishing requires the service directory to be the root
+of its own GitHub repository with package write and OIDC permissions.
 
 ## Component ownership
 
 | Component | Responsibility | Source |
 | --- | --- | --- |
-| CLI | Generate a local service skeleton; no remote actions | [factory/cli.py](../factory/cli.py) |
+| CLI | Generate a standalone service with optional loopback registration | [factory/cli.py](../factory/cli.py) |
 | GitHub Actions | Test, build, scan and publish the reference image on main | [ci.yml](../.github/workflows/ci.yml) |
 | Promotion | Update Kustomize image digest; verify production matches previously merged staging on PR | [promote.py](../scripts/promote.py), [check_promotion.py](../scripts/check_promotion.py) |
 | Argo CD | Reconcile reviewed Git configuration through manual sync | [application.example.yaml](../gitops/application.example.yaml) |
@@ -28,11 +33,11 @@ sequenceDiagram
     participant Reg as GHCR
     participant CD as Argo CD
     participant K as Kubernetes
-    Dev->>Git: Commit reference code / reviewed PR
+    Dev->>Git: Commit generated service or reference API
     Git->>CI: Trigger workflow
     CI->>CI: Tests, build, smoke, Trivy
-    CI->>Reg: Publish scanned image on main
-    Reg-->>Dev: Immutable digest
+    CI->>Reg: Preserve scanned digest, sign and attest SPDX on main
+    Reg-->>Dev: Verify digest, signature and attestation
     Dev->>Git: Reviewed staging digest change
     Dev->>CD: Manually sync staging
     CD->>K: Apply staging configuration
@@ -88,7 +93,7 @@ Duplicate service names also return 409. Connection or database errors return 50
 - Local control plane: host loopback port 8081; database traffic stays on the Compose network. Single bearer token, not multi-tenant identity.
 - Kubernetes: staging and production namespaces, restricted pod settings, reference workload ingress policies and denied pod egress. Gateway ingress exception is applied separately. Actual enforcement depends on the CNI.
 - Production metrics: PodMonitor scrapes reference pods, with rollout hash relabeling. The triage CLI queries a loopback Prometheus endpoint; it has no infrastructure write capability.
-- GitHub: verification permissions are read-only; publishing receives package write permission only on main pushes. Manual runs verify without publishing.
+- GitHub: verification permissions are read-only; publishing receives package write and OIDC permissions only on main pushes. Manual runs verify without publishing.
 - Deployment examples: image placeholders need actual release digests. Both example Argo CD applications target the current cluster; separate production clusters and scoped Argo CD projects are recommended for real deployment.
 
 No live production environment, throughput benchmark, verified disaster recovery, or autonomous LLM-based remediation is claimed. All core software is locally runnable without paid cloud infrastructure.
