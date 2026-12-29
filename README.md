@@ -29,7 +29,7 @@
 - **Testing**: unit, database integration, browser (Playwright) and container smoke tests
 - **GitOps**: Argo CD with reviewed, Git-driven deployments
 
-## How it works
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -41,10 +41,10 @@ flowchart LR
     F -->|"Unhealthy?<br/>Stop the rollout"| E
 ```
 
-1. **Generate**: a command-line tool creates a new FastAPI service with tests, a Dockerfile and ownership information.
+1. **Generate**: a command-line tool creates a new FastAPI service with tests, ownership metadata, CI, metrics and Kubernetes overlays.
 2. **Test & scan**: every change runs the test suite and a security scan. Images with high or critical vulnerabilities are blocked.
-3. **Publish**: only images that pass are published, identified by a fixed fingerprint (digest) so the exact same build moves forward.
-4. **Staging**: the image is released to staging first through a reviewed change in Git.
+3. **Publish**: on main, CI pushes the scanned manifest to GHCR, compares digests, signs with Cosign and attests the SPDX inventory.
+4. **Staging**: verify the signature and SBOM, review the staging digest in Git and manually sync Argo CD.
 5. **Production**: the same image goes to production, where it starts on 20% of servers, then 50%, with health checks between steps.
 6. **Monitor**: if errors exceed 1% or more than 5% of requests are slow, the rollout stops.
 
@@ -58,8 +58,8 @@ Local checks use separate coverage runs over factory and agents. Database cases 
 
 | Check | Result |
 | --- | --- |
-| Python test suite | 31 passed, 6 skipped, 58% coverage |
-| PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed, 24% coverage |
+| Python test suite | 38 passed, 6 skipped, 66.5% coverage |
+| PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed, 20.5% coverage |
 | Playwright browser journey (desktop and mobile) | Passed |
 | Container smoke tests | Passed |
 | Trivy vulnerability and secret scan | Passed |
@@ -90,6 +90,12 @@ cd services/orders-api
 python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
+
+Use the generated directory as a standalone repository for GitHub Actions.
+Platform CI tests, renders, builds and scans a disposable demo without publishing it.
+To register during generation, set FACTORY_CONTROL_URL to http://127.0.0.1:8081,
+export FACTORY_CONTROL_TOKEN from your local credentials and append --register.
+Registration is opt-in. A failed request leaves the generated directory in place.
 
 **Start the control plane**
 
@@ -133,9 +139,9 @@ tests/          Unit and integration tests
 docs/           Architecture, deployment, operations and runbooks
 ```
 
-## What I'd build next
+## Scope and next steps
 
-- Connect generated services to the full pipeline, so each new service gets CI, Kubernetes configuration and monitoring automatically
+- Measure drain timing, in-flight request completion and NetworkPolicy enforcement in a lab cluster.
 - Run it on a live cluster to demonstrate a failed canary being stopped automatically
 - Cloud infrastructure with Terraform (AWS EKS, RDS), TLS and stronger identity
 

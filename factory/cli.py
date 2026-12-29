@@ -1,32 +1,114 @@
-"""Generate local service files without remote side effects."""
+"""Generate a standalone service and optionally register it on loopback."""
 import argparse
+from hashlib import sha256
+from http.client import HTTPConnection, HTTPException
 import json
-import re
+import os
 from pathlib import Path
+import re
+import shutil
+from urllib.parse import urlsplit
+from uuid import uuid4
 
-NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
+ROOT = Path(__file__).resolve().parents[1]
+NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
+
+
+def register(name: str, owner: str) -> None:
+    url = urlsplit(os.getenv("FACTORY_CONTROL_URL", ""))
+    token = os.getenv("FACTORY_CONTROL_TOKEN", "")
+    if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1")
+            or url.username is not None or url.password is not None or not url.port
+            or url.path not in ("", "/") or url.query or url.fragment):
+        raise ValueError("Set FACTORY_CONTROL_URL to a loopback HTTP URL with explicit port")
+    if len(token) < 32 or not token.isascii() or not token.isprintable():
+        raise ValueError("Set FACTORY_CONTROL_TOKEN to a valid control-plane token")
+    # Direct connections ignore proxy settings and never follow redirects.
+    connection = HTTPConnection(url.hostname, url.port, timeout=5)
+    headers = {
+        "Authorization": "Bearer " + token,
+        "Idempotency-Key": uuid4().hex,
+        "Content-Type": "application/json",
+    }
+    try:
+        body = json.dumps({"name": name, "owner": owner})
+        connection.request("POST", "/api/v1/services", body, headers)
+        status = connection.getresponse().status
+        if status != 201:
+            raise ValueError(f"Control plane rejected registration (HTTP {status})")
+    except (OSError, HTTPException):
+        raise ValueError("Cannot reach the control plane at FACTORY_CONTROL_URL") from None
+    finally:
+        connection.close()
+
+
+def workflow(name: str) -> str:
+    text = (ROOT / ".github/workflows/ci.yml").read_text()
+    for section in ("sample", "dependency", "checks"):
+        before, rest = text.split(f"# Begin platform {section}\n")
+        _, after = rest.split(f"# End platform {section}\n")
+        tests = ""
+        if section == "checks":
+            tests = "      - run: python -m pip check\n      - run: python -m pytest -q\n"
+        text = before.rstrip() + "\n" + tests + after
+    return text.replace("reference-api", name)
+
+
+def manifests(target: Path, name: str):
+    # Leave room for the environment suffix in a 63-character namespace.
+    prefix = name
+    if len(name) > 52:
+        prefix = name[:41] + "-" + sha256(name.encode()).hexdigest()[:10]
+    for folder in ("base", "staging", "production"):
+        directory = Path("deploy") / folder
+        (target / directory).mkdir(parents=True)
+        for path in (ROOT / directory).glob("*.yaml"):
+            text = path.read_text()
+            text = text.replace("factory-production", prefix + "-production")
+            text = text.replace("factory-staging", prefix + "-staging")
+            text = text.replace("canary-health", f"{name}-health")
+            text = text.replace(": reference-api", f': "{name}"')
+            text = text.replace("reference-api", name)
+            if path.name == "kustomization.yaml":
+                text = re.sub(r"(?m)^    newName: .+$", f"    newName: ghcr.io/example/{name}", text)
+                text = re.sub(r"(?m)^    digest: .+$", "    digest: sha256:" + "0" * 64, text)
+            (target / directory / path.name).write_text(text)
 
 
 def create_service(name: str, owner: str, destination: Path) -> Path:
-    if not NAME.fullmatch(name) or len(name) > 63:
-        raise ValueError("Use a lowercase DNS-style service name of at most 63 characters")
-    if not NAME.fullmatch(owner) or len(owner) > 63:
-        raise ValueError("Use a lowercase DNS-style owner name of at most 63 characters")
+    for field, value in (("service", name), ("owner", owner)):
+        if not NAME.fullmatch(value) or len(value) > 63:
+            raise ValueError(f"Use a lowercase DNS-style {field} name of at most 63 characters")
     target = destination / name
     target.mkdir(parents=True, exist_ok=False)
+    catalog = {
+        "apiVersion": "backstage.io/v1alpha1",
+        "kind": "Component",
+        "metadata": {"name": name},
+        "spec": {"type": "service", "lifecycle": "experimental", "owner": owner},
+    }
+    readme = (ROOT / "templates/service/README.md").read_text()
     files = {
-        "main.py": 'from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get("/healthz")\ndef health():\n    return {"status": "ok"}\n',
-        "test_main.py": 'from fastapi.testclient import TestClient\nfrom main import app\n\ndef test_health():\n    assert TestClient(app).get("/healthz").json() == {"status": "ok"}\n',
-        "requirements.txt": "fastapi==0.165.2\nstarlette==1.10.0\nuvicorn==0.48.0\n",
+        "main.py": (ROOT / "factory/api.py").read_text().replace("Production Engineering Platform", name),
+        "test_main.py": (ROOT / "tests/test_api.py").read_text().replace("from factory.api", "from main"),
+        "requirements.txt": (ROOT / "requirements.txt").read_text(),
         "requirements-dev.txt": "-r requirements.txt\npytest==9.0.2\nhttpx==0.28.1\n",
-        "Dockerfile": 'FROM python:3.13-alpine\nWORKDIR /app\nENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\nCOPY requirements.txt .\nRUN apk upgrade --no-cache && pip install --no-cache-dir -r requirements.txt && pip uninstall -y pip setuptools wheel\nCOPY main.py .\nUSER 65532:65532\nEXPOSE 8080\nCMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--no-proxy-headers"]\n',
-        "catalog-info.json": json.dumps({"apiVersion": "backstage.io/v1alpha1", "kind": "Component", "metadata": {"name": name}, "spec": {"type": "service", "lifecycle": "experimental", "owner": owner}}, indent=2) + "\n",
-        ".gitignore": ".venv/\n__pycache__/\n.env\n.env.*\n",
-        "README.md": f"# {name}\n\nOwner: {owner}\n\nInstall requirements-dev.txt, run python -m pytest, then uvicorn main:app.\nAdd reviewed CI and deployment configuration before release.\n",
+        "Dockerfile": (ROOT / "Dockerfile").read_text().replace(
+            "COPY factory ./factory", "COPY main.py ."
+        ).replace("factory.api:app", "main:app"),
+        ".dockerignore": "**\n!main.py\n!requirements.txt\n",
+        "catalog-info.json": json.dumps(catalog, indent=2) + "\n",
+        "README.md": readme.replace("SERVICE_NAME", name).replace("SERVICE_OWNER", owner),
+        ".github/workflows/ci.yml": workflow(name),
     }
     for path, content in files.items():
-        with (target / path).open("x", encoding="utf-8") as stream:
-            stream.write(content)
+        (target / path).parent.mkdir(parents=True, exist_ok=True)
+        (target / path).write_text(content, encoding="utf-8")
+    for path in (".gitignore", "scripts/promote.py", "scripts/check_promotion.py",
+                 ".github/actions/verify-image/action.yml"):
+        (target / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / path, target / path)
+    manifests(target, name)
     return target
 
 
@@ -37,9 +119,12 @@ def main() -> None:
     scaffold.add_argument("name")
     scaffold.add_argument("--owner", required=True)
     scaffold.add_argument("--destination", type=Path, default=Path("services"))
+    scaffold.add_argument("--register", action="store_true")
     args = parser.parse_args()
     try:
         print(create_service(args.name, args.owner, args.destination))
+        if args.register:
+            register(args.name, args.owner)
     except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))
 
