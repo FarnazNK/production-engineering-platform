@@ -199,8 +199,9 @@ def test_eval_cases_fail_before_fix_and_harness_grades(tmp_path):
     result = evals.run_case(case, ScriptedModel(reply({"factory/client.py": FIXED_CLIENT})))
     assert result["passed"]
     test_file = case["files"]["tests/test_client.py"].replace('assert fetch_health() == "ok"', "fetch_health")
-    cheat = evals.run_case(case, ScriptedModel(reply({"tests/test_client.py": test_file})))
-    assert not cheat["passed"]
+    cheat_reply = reply({"tests/test_client.py": test_file})
+    cheat = evals.run_case(case, ScriptedModel(cheat_reply, cheat_reply))
+    assert not cheat["passed"] and cheat["outcome"] == "unverified"
     assert "1/2 cases passed" in evals.report([result, cheat])
 
 
@@ -287,3 +288,57 @@ def test_providers_from_env():
 def test_eval_skips_without_key(monkeypatch, tmp_path):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     assert evals.main(["--out", str(tmp_path)]) == 0
+
+
+WEAKENED_TEST = '''import pytest
+from factory.ports import parse_port
+
+
+def test_parse_port_does_not_warn():
+    assert parse_port("8080") == 8080
+
+
+def test_parse_port_rejects_zero():
+    with pytest.raises(ValueError):
+        parse_port("0")
+'''
+KEPT_TEST = '''import warnings
+
+import pytest
+from factory.ports import parse_port
+
+
+def test_parse_port_does_not_warn():
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        assert parse_port("8080") == 8080
+    assert len(record) == 0
+
+
+def test_parse_port_rejects_zero():
+    with pytest.raises(ValueError):
+        parse_port("0")
+'''
+
+
+def test_fix_that_removes_assertions_is_not_verified_and_gets_feedback(tmp_path):
+    case = load_case("pytest-8-removed-warns-none")
+    root = materialize(tmp_path, case)
+    original = Path(root, "tests/test_ports.py").read_text()
+    model = ScriptedModel(reply({"tests/test_ports.py": WEAKENED_TEST}),
+                          reply({"tests/test_ports.py": KEPT_TEST}))
+    record = loop.repair(root, 7, case["log"], case["diff"], model, TEST_CMD)
+    assert record.outcome == "verified" and record.attempts == 2
+    assert "removed test files, test functions or assertions" in model.calls[1][-1]["content"]
+    assert "attempt 1: removed tests or assertions" in record.events
+    assert Path(root, "tests/test_ports.py").read_text() == KEPT_TEST != original
+
+
+def test_weakening_fix_alone_ends_unverified_with_files_restored(tmp_path):
+    case = load_case("pytest-8-removed-warns-none")
+    root = materialize(tmp_path, case)
+    original = Path(root, "tests/test_ports.py").read_text()
+    bad = reply({"tests/test_ports.py": WEAKENED_TEST})
+    record = loop.repair(root, 7, case["log"], case["diff"], ScriptedModel(bad, bad), TEST_CMD)
+    assert record.outcome == "unverified"
+    assert Path(root, "tests/test_ports.py").read_text() == original

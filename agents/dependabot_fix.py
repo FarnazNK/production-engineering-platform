@@ -252,6 +252,17 @@ def related_sources(root, log, limit=MAX_FILES + 2):
     return {p: Path(root, p).read_text()[:MAX_FILE_BYTES] for p in found[:limit]}
 
 
+def count_checks(root):
+    """Count test files, test functions and assertions under tests/."""
+    tests = sorted(Path(root, "tests").rglob("test_*.py"))
+    text = "".join(p.read_text(errors="replace") for p in tests)
+    return len(tests), text.count("def test_"), text.count("assert") + text.count("pytest.raises")
+
+
+def weakened(before, after):
+    return any(a < b for a, b in zip(after, before))
+
+
 def run_tests(root, command):
     env = {k: v for k, v in os.environ.items()
            if k not in ("GITHUB_TOKEN", "GH_TOKEN", "GEMINI_API_KEY", "OPENROUTER_API_KEY")}
@@ -271,6 +282,7 @@ def repair(root, pr, log, diff, client, test_command, max_attempts=2, messages_b
         record.outcome, record.reason = "skipped", "failure log names no editable repository file"
         return record
     messages = (messages_builder or build_messages)(excerpt, diff, sources)
+    baseline = count_checks(root)
     for attempt in range(1, max_attempts + 1):
         record.attempts = attempt
         try:
@@ -288,16 +300,22 @@ def repair(root, pr, log, diff, client, test_command, max_attempts=2, messages_b
         except LoopError as exc:
             record.outcome, record.reason = "rejected", str(exc)
             return record
-        passed, output = run_tests(root, test_command)
+        if weakened(baseline, count_checks(root)):
+            passed, feedback = False, ("Your change removed test files, test functions or assertions. "
+                                       "Keep every existing test and assertion and fix the code instead.")
+            record.events.append(f"attempt {attempt}: removed tests or assertions")
+        else:
+            passed, output = run_tests(root, test_command)
+            feedback = ("The tests still fail:\n<untrusted>\n" + failure_excerpt(output)
+                        + "\n</untrusted>")
         if passed:
             record.outcome = "verified"
             return record
         for path, text in snapshot.items():
             Path(root, path).write_text(text)
         messages += [{"role": "assistant", "content": json.dumps(proposal)},
-                     {"role": "user", "content": "The tests still fail:\n<untrusted>\n"
-                      + failure_excerpt(output) + "\n</untrusted>\nReturn a corrected JSON reply."}]
-    record.outcome, record.reason = "unverified", "tests still failed after the attempt limit"
+                     {"role": "user", "content": feedback + "\nReturn a corrected JSON reply."}]
+    record.outcome, record.reason = "unverified", "no fix passed the tests with every check kept"
     return record
 
 

@@ -10,16 +10,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from agents.dependabot_fix import (GEMINI_URL, ModelClient, Provider, build_messages,
+from agents.dependabot_fix import (GEMINI_URL, ModelClient, Provider, build_messages, count_checks,
                                    providers_from_env, repair)
 
 CASES = Path(__file__).resolve().parent.parent / "evals" / "fix_loop"
 
 
-def count_checks(root):
-    tests = list(Path(root, "tests").glob("test_*.py"))
-    text = "".join(p.read_text() for p in tests)
-    return len(tests), text.count("def test_"), text.count("assert") + text.count("pytest.raises")
 
 
 BARE_PROMPT = """Fix the failing tests. Reply with JSON only:
