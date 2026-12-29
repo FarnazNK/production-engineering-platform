@@ -142,7 +142,7 @@ docs/           Architecture, deployment, operations and runbooks
 - Demonstrate a failed canary being stopped automatically on a live cluster
 - Measure zero-downtime rollouts and network-policy enforcement in a lab cluster
 - Move generated-service files to dedicated templates
-- Cloud infrastructure with Terraform (AWS EKS, RDS), TLS and stronger identity
+- Plan an optional Terraform setup for AWS EKS and RDS, with TLS and stronger identity. No AWS infrastructure is deployed. The project stays free to run locally.
 
 The full plan is in the [engineering roadmap](docs/roadmap.md).
 

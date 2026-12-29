@@ -1,11 +1,13 @@
 # Engineering roadmap
 
+The project deliberately stays free to run locally. The cloud design is a future exercise.
+
 | Capability | Acceptance criteria |
 | --- | --- |
 | Core factory | Python API, generator, tests and CI verified |
 | Artifact promotion | Scanned immutable image staged and reviewed before production |
 | Production delivery | Successful and failed canary demonstrated in a lab |
-| AWS infrastructure | Terraform provisions isolated VPC, EKS, ECR, RDS and scoped IAM |
+| AWS infrastructure (planned) | Design an optional Terraform setup for EKS and RDS in an isolated VPC with scoped IAM. No AWS resources are deployed. |
 | API gateway and traffic | Authenticated routes, TLS, load balancing, rate limits and contract tests |
 | Data lifecycle | Alembic migrations, backward-compatible changes, resumable backfills and verified restores |
 | Idempotency | Persistent transactional keys, payload matching and concurrency tests |
