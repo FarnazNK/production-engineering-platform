@@ -1,6 +1,11 @@
 name: Fix loop eval
 on:
   workflow_dispatch:
+    inputs:
+      compare_models:
+        description: Comma-separated Gemini models for the model vs harness comparison (empty runs the normal eval)
+        required: false
+        default: ''
   pull_request:
     paths:
       - agents/dependabot_fix*.py
@@ -12,7 +17,7 @@ jobs:
     # Secrets are not available to pull requests from forks.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -29,9 +34,10 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           FIX_LOOP_GEMINI_MODEL: ${{ vars.FIX_LOOP_GEMINI_MODEL }}
           FIX_LOOP_OPENROUTER_MODEL: ${{ vars.FIX_LOOP_OPENROUTER_MODEL }}
+          COMPARE_MODELS: ${{ inputs.compare_models }}
         run: |
           set +e
-          python -m agents.dependabot_fix_eval --out "$RUNNER_TEMP/eval"
+          python -m agents.dependabot_fix_eval --out "$RUNNER_TEMP/eval" --compare-models "$COMPARE_MODELS"
           status=$?
           if [ -f "$RUNNER_TEMP/eval/summary.md" ]; then cat "$RUNNER_TEMP/eval/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           exit $status
