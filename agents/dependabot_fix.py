@@ -156,11 +156,18 @@ class ModelClient:
             body = json.dumps({"model": model, "messages": messages, "temperature": 0}).encode()
             req = Request(MODELS_URL, body, {"Authorization": f"Bearer {self.token}",
                                              "Content-Type": "application/json",
-                                             "Accept": "application/vnd.github+json"})
+                                             "Accept": "application/vnd.github+json",
+                                             "X-GitHub-Api-Version": "2022-11-28"})
             started = time.monotonic()
             try:
                 with self.opener.open(req, timeout=120) as response:
-                    data = json.loads(response.read(2_000_000))
+                    raw = response.read(2_000_000)
+                    status = getattr(response, "status", 200)
+                try:
+                    data = json.loads(raw)
+                    data["choices"][0]["message"]["content"]
+                except (ValueError, KeyError, IndexError, TypeError):
+                    raise ValueError(f"HTTP {status}, unexpected body: {raw[:300]!r}")
             except HTTPError as exc:  # fall back to the next free model
                 detail = redact(exc.read(500).decode(errors="replace"))
                 last = f"{model}: HTTP {exc.code} {detail}"
@@ -176,7 +183,7 @@ class ModelClient:
             record.completion_tokens += usage.get("completion_tokens", 0)
             record.model = model
             return data["choices"][0]["message"]["content"]
-        raise LoopError(f"no model answered: {last}")
+        raise LoopError("no model answered: " + " | ".join(record.events))
 
 
 def build_messages(log, diff, sources):
