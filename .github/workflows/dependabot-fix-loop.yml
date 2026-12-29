@@ -1,0 +1,124 @@
+name: Dependabot fix loop
+# Repairs Dependabot pull requests whose CI failed. Off unless the repository
+# variable FIX_LOOP_ENABLED is "true". It opens a pull request for a person to
+# review and never merges. Model calls use GitHub Models, free for public repos.
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dependabot-fix-loop
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: vars.FIX_LOOP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      models: read
+    outputs:
+      pr: ${{ steps.find.outputs.pr }}
+      branch: ${{ steps.find.outputs.branch }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: '3.13'
+      - id: find
+        working-directory: trusted
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -m agents.dependabot_fix find --out "$RUNNER_TEMP/fix-loop"
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          c = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "fix-loop", "candidate.json")))
+          print(f"pr={c['pr']}")
+          print(f"branch={c['branch']}")
+          PY
+      - if: steps.find.outputs.pr != '0'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.find.outputs.branch }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Propose and verify a fix
+        if: steps.find.outputs.pr != '0'
+        working-directory: trusted
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install -r ../candidate/requirements-dev.txt
+          python -m agents.dependabot_fix repair --root ../candidate --out "$RUNNER_TEMP/fix-loop"
+          cat "$RUNNER_TEMP/fix-loop/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.find.outputs.pr != '0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fix-loop
+          path: ${{ runner.temp }}/fix-loop/
+          retention-days: 14
+  publish:
+    needs: repair
+    if: needs.repair.outputs.pr != '0' && needs.repair.outputs.pr != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.repair.outputs.branch }}
+          path: candidate
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fix-loop
+          path: fix-loop
+      - name: Open a pull request for review, or report why not
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.repair.outputs.pr }}
+          BRANCH: ${{ needs.repair.outputs.branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          marker='<!-- dependabot-fix-loop -->'
+          summary="$(cat fix-loop/summary.md)"
+          if [ ! -f fix-loop/fix.patch ]; then
+            printf '%s\nThe fix loop did not produce a verified fix, so no pull request was opened. [Run](%s)\n\n%s\n' \
+              "$marker" "$RUN_URL" "$summary" | gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
+            exit 0
+          fi
+          (cd trusted && python -m agents.dependabot_fix validate-patch --root ../candidate --out ../fix-loop)
+          cd candidate
+          fix_branch="fix-loop/pr-$PR-$GITHUB_RUN_ID"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$fix_branch"
+          git apply ../fix-loop/fix.patch
+          git commit -am "Repair failing checks for Dependabot PR #$PR"
+          git push origin "$fix_branch"
+          body="$(printf '%s\nProposed by the Dependabot fix loop for #%s. The tests passed in the [repair run](%s). Review before merging.\n\n%s\n' "$marker" "$PR" "$RUN_URL" "$summary")"
+          if url="$(gh pr create --base "$BRANCH" --head "$fix_branch" --title "Fix loop: repair #$PR" --body "$body")"; then
+            note="Opened $url for review."
+          else
+            note="Pushed branch \`$fix_branch\`; open a pull request from it to review the fix."
+          fi
+          gh workflow run ci.yml --ref "$fix_branch" || true
+          printf '%s\n%s [Run](%s)\n\n%s\n' "$marker" "$note" "$RUN_URL" "$summary" \
+            | gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file -
