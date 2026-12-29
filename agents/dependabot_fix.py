@@ -260,15 +260,17 @@ def run_tests(root, command):
     return result.returncode == 0, tail(redact(result.stdout + result.stderr), MAX_LOG_CHARS)
 
 
-def repair(root, pr, log, diff, client, test_command, max_attempts=2):
-    """Propose, apply and verify a fix, feeding test output back for a second try."""
+def repair(root, pr, log, diff, client, test_command, max_attempts=2, messages_builder=None):
+    """Propose, apply and verify a fix, feeding test output back for a second try.
+
+    messages_builder is only swapped by the eval's harness comparison."""
     record = RunRecord(pr=pr)
     excerpt = failure_excerpt(log)
     sources = related_sources(root, excerpt)
     if not sources:
         record.outcome, record.reason = "skipped", "failure log names no editable repository file"
         return record
-    messages = build_messages(excerpt, diff, sources)
+    messages = (messages_builder or build_messages)(excerpt, diff, sources)
     for attempt in range(1, max_attempts + 1):
         record.attempts = attempt
         try:
