@@ -130,8 +130,9 @@ failed Dependabot PR → collect failing log + dependency diff → model propose
 ```
 
 - **Model**: Gemini API free tier (`gemini-3.5-flash-lite` by default, retried on busy or rate-limit errors), with an optional OpenRouter free model as fallback. Keys are repository secrets; no paid tier is used.
-- **Guardrails**: edits only code, tests and requirement files the failure points to, at most 3 files and 200 changed lines. Logs are redacted and passed as untrusted data. The job that runs the tests has read-only access; a separate job re-checks the patch before pushing. It never merges and stops after 2 attempts per PR.
+- **Guardrails**: edits only code, tests and requirement files the failure points to, at most 3 files and 200 changed lines, and never fewer tests or assertions than before. Logs are redacted and passed as untrusted data. The job that runs the tests has read-only access; a separate job re-checks the patch before pushing. It never merges and stops after 2 attempts per PR.
 - **Evals**: recorded upgrade failures (httpx 0.28, pytest 8, and the same failure with a prompt injection in the log) are scored on every change to the loop. [Eval workflow](.github/workflows/fix-loop-eval.yml)
+- **Model vs harness comparison**: two free-tier runs of 2-4 Gemini models under full, one-shot and bare-prompt setups. The harness caught a model making tests pass by deleting a check; the loop now rejects such fixes. [Results](docs/fix-loop.md#model-vs-harness-comparison)
 - **Run records**: every run reports model, attempts, tokens, model time and cost in the job summary.
 - **Off switch**: runs only when the repository variable `FIX_LOOP_ENABLED` is `true`.
 

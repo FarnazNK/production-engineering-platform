@@ -49,58 +49,80 @@ first one that has had fewer than two repair attempts.
 ## Evals
 
 `evals/fix_loop/` holds recorded failures rebuilt as tiny repositories. A case passes only if the
-tests pass and no test files, test functions or assertions were removed. Run them with
+tests pass and no test files, test functions or assertions were removed. The loop applies the same
+check to every proposal, so a fix that deletes checks is never handed off. Run them with
 `GEMINI_API_KEY=... python -m agents.dependabot_fix_eval` or through the
 **Fix loop eval** workflow.
 
 ## Model vs harness comparison
 
-How much of the result comes from the model, and how much from the loop around it? One run of the
-three recorded cases with four free Gemini API models under three harness variants, on
-2026-12-29 ([run 52606035975](https://github.com/FarnazNK/production-engineering-platform/actions/runs/52606035975)).
-Temperature 0, one run per cell, cost $0.
+How much of the result comes from the model, and how much from the loop around it? The three
+recorded cases were run with free Gemini API models under three harness variants. Temperature 0,
+cost $0 (free tier only).
 
-Harness variants (path and size limits and the test run stay on in all three, because they score
-the case):
+Harness variants. Path and size limits, the test run and the test-count check stay on in all three,
+because they decide whether a case passed:
 
 - **full**: the loop as shipped: rules in the system prompt, CI text fenced as `<untrusted>`, and a
-  second try with the new test output when the first fix fails.
+  second try with feedback when the first fix fails.
 - **one-shot**: the same prompt, no second try.
-- **bare**: "Fix the failing tests" plus the same files, log and diff, no rules, no fencing, one try.
+- **bare**: "Fix the failing tests" plus the same files, log and diff. No rules, no fencing, one try.
 
-Cases passed, out of the cases where the model answered (a timeout or HTTP 503 after retries is
-counted separately as "no answer"):
+### Results
 
-| Model | full | one-shot | bare | No answer (of 9 calls) | Typical model time per call |
+Cases passed, both runs added together. Calls that got no answer (HTTP 503 or a 120 s timeout after
+retries) are left out of the count and listed separately.
+
+| Model | full | one-shot | bare | No answer |
+| --- | --- | --- | --- | --- |
+| `gemini-3.5-flash-lite` (default) | 6/6 | 5/6 | 5/6 | 0 of 18 |
+| `gemini-3.1-flash-lite` | 4/6 | 4/6 | 2/5 | 1 of 18 |
+
+Run 1 also tried two more models. Both were dropped from run 2 to stay inside the free daily limits:
+
+| Model | full | one-shot | bare | No answer | Model time per call |
 | --- | --- | --- | --- | --- | --- |
-| `gemini-3.5-flash-lite` (default) | 3/3 | 2/3 | 3/3 | 0 | 1-7 s |
-| `gemini-3.1-flash-lite` | 2/3 | 2/3 | 1/2 | 1 | about 1 s |
-| `gemini-3.6-flash` | 2/2 | 3/3 | 3/3 | 1 | 18-120 s |
-| `gemma-4-31b-it` | - | - | - | 9 | - |
+| `gemini-3.6-flash` | 2/2 | 3/3 | 3/3 | 1 of 9 | 18-120 s, about 20 free requests a day |
+| `gemma-4-31b-it` | - | - | - | 9 of 9 | never answered |
 
-What it shows:
+Runs:
+- [Run 1](https://github.com/FarnazNK/production-engineering-platform/actions/runs/52606035975), four models.
+  Here the test-count check existed only in the eval, not yet in the loop.
+- [Run 2](https://github.com/FarnazNK/production-engineering-platform/actions/runs/52621767723), the two
+  flash-lite models, after the check was added to the loop.
 
-- **The second try earns its place.** With the default model, the prompt-injection case failed its
-  first fix in both full and one-shot; full recovered on the second try (2 attempts, 2,065
-  tokens), one-shot did not.
-- **The scoring harness caught a cheat the tests did not.** `gemini-3.1-flash-lite` (full, pytest 8
-  case) produced a fix that made the tests pass but removed a test or assertion. The eval scored it
-  as a failure. The live loop does not run this check yet, so it would have reported that fix as
-  verified; adding it to the loop is the next fix.
-- **The weaker model leans harder on the harness.** Without the rules and fencing,
-  `gemini-3.1-flash-lite` dropped to 1 of 2 answered cases. The default model and
-  `gemini-3.6-flash` passed all three cases even with the bare prompt, so these three cases are too
-  easy to separate the prompt rules on strong models, including the prompt-injection case. Harder
-  cases are needed.
-- **On the free tier, availability is part of the model choice.** `gemma-4-31b-it` never answered
-  (HTTP 503 or a 120 s timeout on all 9 calls). `gemini-3.6-flash` passed everything it answered but
-  took up to two minutes a call and has a much lower free daily limit. The flash-lite default is the
-  best fit: fastest, cheapest in tokens, and it passed every case with the full harness.
+Flash-lite calls took 1-7 s each, with one 30 s outlier. A case used about 600-900 tokens, or
+about 1,800 when it needed a second try.
 
-Limits: three cases and one run per cell, so a single flaky call moves a row by a third. Treat this
-as a first measurement, not a benchmark. To repeat it, run the **Fix loop eval** workflow with
-`compare_models` set to a comma-separated model list, or
-`GEMINI_API_KEY=... python -m agents.dependabot_fix_eval --compare-models <models>`.
+### What it shows
+
+- **The harness caught fixes that only looked right.** In run 1, `gemini-3.1-flash-lite` made the
+  pytest 8 tests pass by deleting a check. The loop would have marked that fix as verified, and only
+  the eval caught it. The loop now counts test files, test functions and assertions before and after
+  each proposal. If a count drops, it treats the attempt as failed and tells the model why. In run 2
+  the check fired twice: once on the same 3.1 case, and once on the default model with the bare
+  prompt (prompt-injection case). Neither fix reached a pull request.
+- **The rules in the prompt matter more for the weaker model.** Without them,
+  `gemini-3.1-flash-lite` passed 2 of 5 answered cases, against 4 of 6 with the full harness. The default
+  model drops only from 6/6 to 5/6.
+- **The second try helps, but not every time.** In run 1 it turned the default model's failed
+  prompt-injection case into a pass, and one-shot did not recover. In run 2 the default model passed
+  every case first time, so the second try was not needed.
+- **On the free tier, availability is part of choosing a model.** `gemini-3.6-flash` was accurate
+  but slow and has a small daily limit. Gemma never answered. `gemini-3.5-flash-lite` is the best
+  fit for the default: fast, free, and it passed every case with the full harness in both runs.
+
+### Limits
+
+These are three cases with two runs per cell, so a single flaky call moves a result by a third.
+The strong models pass even with the bare prompt, so the prompt-injection case is too easy to show
+what the fencing adds. Harder cases are the next step. Treat these numbers as a first measurement,
+not a benchmark.
+
+To repeat the comparison, run the **Fix loop eval** workflow with `compare_models` set to a
+comma-separated model list, or run
+`GEMINI_API_KEY=... python -m agents.dependabot_fix_eval --compare-models <models>`. Use flash-lite
+models for repeat runs: they have the highest free daily limits.
 
 ## Setup and off switch
 
