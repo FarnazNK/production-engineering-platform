@@ -15,3 +15,7 @@
 | Developer experience | Reusable templates, service catalog, portal and durable workflows |
 
 The repository implements the initial factory increment; later capabilities are requirements, not completed features.
+
+## Next steps
+
+Move generated-service files to dedicated templates and a shared runtime module so platform edits don't silently change new services.

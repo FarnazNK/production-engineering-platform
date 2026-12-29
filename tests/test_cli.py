@@ -104,3 +104,18 @@ def test_generated_workflow_jobs(tmp_path):
     assert set(jobs) == {"verify", "publish"}
     assert "needs" not in jobs["verify"]
     assert jobs["publish"]["needs"] == "verify"
+
+
+@pytest.mark.parametrize("copies,problem", [(0, "Missing"), (2, "Duplicated")])
+def test_invalid_workflow_marker(tmp_path, monkeypatch, copies, problem):
+    from factory import cli
+
+    path = ".github/workflows/ci.yml"
+    workflow = (cli.ROOT / path).read_text()
+    marker = "# End platform checks"
+    (tmp_path / path).parent.mkdir(parents=True)
+    (tmp_path / path).write_text(workflow.replace(marker, "\n".join([marker] * copies)))
+    monkeypatch.setattr(cli, "ROOT", tmp_path)
+    with pytest.raises(ValueError, match=f"{problem} workflow marker: {marker}"):
+        create_service("demo-api", "platform", tmp_path)
+    assert not (tmp_path / "demo-api").exists()

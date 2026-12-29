@@ -7,6 +7,7 @@ on:
 permissions:
   contents: read
 jobs:
+  # Used by factory/cli.py to build generated service pipelines. Do not remove.
   # Begin platform sample
   sample:
     runs-on: ubuntu-latest

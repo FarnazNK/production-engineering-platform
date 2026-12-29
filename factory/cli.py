@@ -49,10 +49,21 @@ def workflow(name: str) -> str:
         "dependency": "    needs: verify\n",
         "checks": "      - run: python -m pip check\n      - run: python -m pytest -q\n",
     }
+    lines = text.splitlines(keepends=True)
+    markers = [line.strip() for line in lines]
     for section, replacement in sections.items():
-        before, rest = text.split(f"# Begin platform {section}\n")
-        _, after = rest.split(f"# End platform {section}\n")
-        text = before.rstrip() + "\n" + replacement + after
+        start = f"# Begin platform {section}"
+        end = f"# End platform {section}"
+        for marker in (start, end):
+            count = markers.count(marker)
+            if count != 1:
+                problem = "Missing" if count == 0 else "Duplicated"
+                raise ValueError(f"{problem} workflow marker: {marker}")
+        first, last = markers.index(start), markers.index(end)
+        if first >= last:
+            raise ValueError(f"Expected {start} before {end}")
+        lines[first:last + 1] = [replacement] + [""] * (last - first)
+    text = "".join(lines)
     return text.replace("reference-api", name)
 
 
@@ -84,6 +95,7 @@ def create_service(name: str, owner: str, destination: Path) -> Path:
     for field, value in (("service", name), ("owner", owner)):
         if not NAME.fullmatch(value) or len(value) > 63:
             raise ValueError(f"Use a lowercase DNS-style {field} name of at most 63 characters")
+    pipeline = workflow(name)
     target = destination / name
     target.mkdir(parents=True, exist_ok=False)
     catalog = {
@@ -109,7 +121,7 @@ def create_service(name: str, owner: str, destination: Path) -> Path:
         ".dockerignore": "**\n!main.py\n!requirements.txt\n",
         "catalog-info.json": json.dumps(catalog, indent=2) + "\n",
         "README.md": readme.replace("SERVICE_NAME", name).replace("SERVICE_OWNER", owner),
-        ".github/workflows/ci.yml": workflow(name),
+        ".github/workflows/ci.yml": pipeline,
     }
     for path, content in files.items():
         (target / path).parent.mkdir(parents=True, exist_ok=True)
