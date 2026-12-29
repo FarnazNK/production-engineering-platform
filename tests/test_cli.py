@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import pytest
+import yaml
 from factory.cli import create_service
 
 
@@ -79,3 +80,17 @@ def test_registration_errors(monkeypatch):
     connection.request.side_effect = ConnectionRefusedError
     with pytest.raises(ValueError, match="Cannot reach"):
         register("demo", "platform")
+
+
+def test_generated_drain_window(tmp_path):
+    service = create_service("demo-api", "platform", tmp_path)
+    for path in ("production/rollout.yaml", "staging/deployment.yaml"):
+        manifest = yaml.safe_load((service / "deploy" / path).read_text())
+        container = manifest["spec"]["template"]["spec"]["containers"][0]
+        probe = container["readinessProbe"]
+        assert probe["timeoutSeconds"] == 1
+        assert probe["failureThreshold"] == 2
+        assert probe["periodSeconds"] == 2
+        command = container["lifecycle"]["preStop"]["exec"]["command"]
+        assert command[-1] == "kill -USR1 1 && sleep 10"
+        assert probe["failureThreshold"] * probe["periodSeconds"] < 10

@@ -53,4 +53,6 @@ spec:
           readinessProbe:
             httpGet: {path: /readyz, port: http}
             periodSeconds: 2
-            failureThreshold: 1
+            # Two failures at 2s intervals take 4s, within the 10s preStop wait.
+            failureThreshold: 2
+            timeoutSeconds: 1
