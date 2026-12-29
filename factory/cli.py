@@ -127,6 +127,7 @@ def create_service(name: str, owner: str, destination: Path) -> Path:
         (target / path).parent.mkdir(parents=True, exist_ok=True)
         (target / path).write_text(content, encoding="utf-8")
     for path in (".gitignore", "scripts/promote.py", "scripts/check_promotion.py",
+                 "schemas/spdx-schema.json", "schemas/spdx.sha256",
                  ".github/actions/verify-image/action.yml"):
         (target / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / path, target / path)

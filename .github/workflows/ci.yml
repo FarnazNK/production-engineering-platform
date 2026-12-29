@@ -111,6 +111,7 @@ jobs:
           scanners: vuln,secret
           cache: 'false'
       # End platform checks
+      - run: sha256sum --check schemas/spdx.sha256
       - id: image
         uses: ./.github/actions/verify-image
       - name: Render manifests
@@ -126,6 +127,7 @@ jobs:
           path: |
             release/
             sbom.spdx.json
+            schemas/
           if-no-files-found: error
           retention-days: 1
   publish:
@@ -158,16 +160,14 @@ jobs:
           digest=$(skopeo inspect --raw oci:release:tested | skopeo manifest-digest /dev/stdin)
           test "$digest" = "$EXPECTED"
           test -s sbom.spdx.json
-          # SPDX 2.3.1
-          curl -fsSL --retry 3 -o spdx-schema.json \
-            https://raw.githubusercontent.com/spdx/spdx-spec/6f2cb47d13db19b12c23885573b22ef32ec1ada5/schemas/spdx-schema.json
+          sha256sum --check schemas/spdx.sha256
           /usr/bin/python3 - <<'PYTHON'
           import json
           from pathlib import Path
           import jsonschema
 
           document = json.loads(Path("sbom.spdx.json").read_text())
-          schema = json.loads(Path("spdx-schema.json").read_text())
+          schema = json.loads(Path("schemas/spdx-schema.json").read_text())
           jsonschema.validate(document, schema)
           if document["spdxVersion"] != "SPDX-2.3" or not document.get("packages"):
               raise SystemExit("Expected an SPDX 2.3 package inventory")
