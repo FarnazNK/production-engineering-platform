@@ -54,17 +54,17 @@ More detail: [architecture and component interactions](docs/architecture.md).
 
 ## Verified results
 
-Every check below passed in [CI run 48696432084](https://github.com/FarnazNK/production-engineering-platform/actions/runs/48696432084).
+Local checks use separate coverage runs over factory and agents. Database cases skip in the Python suite.
 
 | Check | Result |
 | --- | --- |
-| Python test suite | 16 passed |
-| PostgreSQL integration tests (incl. concurrent duplicate requests) | 3 passed |
+| Python test suite | 31 passed, 6 skipped, 58% coverage |
+| PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed, 24% coverage |
 | Playwright browser journey (desktop and mobile) | Passed |
 | Container smoke tests | Passed |
 | Trivy vulnerability and secret scan | Passed |
 | Kubernetes configuration rendering (staging and production) | Passed |
-| Scanned image published to GitHub Container Registry | Done |
+
 
 ## Quick start
 
@@ -136,8 +136,6 @@ docs/           Architecture, deployment, operations and runbooks
 ## What I'd build next
 
 - Connect generated services to the full pipeline, so each new service gets CI, Kubernetes configuration and monitoring automatically
-- Sign published images and attach a software bill of materials
-- Graceful shutdown so rollouts never drop requests
 - Run it on a live cluster to demonstrate a failed canary being stopped automatically
 - Cloud infrastructure with Terraform (AWS EKS, RDS), TLS and stronger identity
 

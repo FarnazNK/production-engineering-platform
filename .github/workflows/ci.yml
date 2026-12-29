@@ -60,7 +60,7 @@ jobs:
           trap 'kill "$pid" 2>/dev/null || true' EXIT
           curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/healthz
           python -m agents.browser
-      - run: python -m pytest -q --cov=factory --cov=agents --cov-report=term-missing --cov-report=xml:coverage.xml
+      - run: python -m pytest -q --cov-fail-under=58 --cov=factory --cov=agents --cov-report=term-missing --cov-report=xml:coverage.xml
       - run: python -m compileall -q factory scripts agents migrations
       - id: image
         uses: ./.github/actions/verify-image
