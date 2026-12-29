@@ -26,6 +26,7 @@ spec:
     metadata:
       labels: {app: reference-api}
     spec:
+      terminationGracePeriodSeconds: 30
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
@@ -34,6 +35,10 @@ spec:
       containers:
         - name: api
           image: factory-reference-api
+          lifecycle:
+            preStop:
+              exec:
+                command: ["/bin/sh", "-ec", "kill -USR1 1 && sleep 10"]
           ports: [{name: http, containerPort: 8080}]
           securityContext:
             allowPrivilegeEscalation: false
@@ -47,4 +52,5 @@ spec:
             periodSeconds: 10
           readinessProbe:
             httpGet: {path: /readyz, port: http}
-            periodSeconds: 5
+            periodSeconds: 2
+            failureThreshold: 1

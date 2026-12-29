@@ -1,6 +1,8 @@
 """Stateless reference service with request-level metrics."""
 from contextlib import asynccontextmanager
 import os
+import signal
+import threading
 import time
 
 from fastapi import FastAPI, Request, Response
@@ -9,16 +11,26 @@ from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, H
 
 
 def create_app() -> FastAPI:
+    def drain(*_):
+        app.state.ready = False
+
     @asynccontextmanager
     async def lifespan(app):
+        # Uvicorn owns SIGTERM. Kubernetes sends USR1 before the grace wait.
+        install_signal = hasattr(signal, "SIGUSR1") and threading.current_thread() is threading.main_thread()
+        if install_signal:
+            previous = signal.signal(signal.SIGUSR1, drain)
         app.state.ready = True
         try:
             yield
         finally:
-            app.state.ready = False
+            drain()
+            if install_signal:
+                signal.signal(signal.SIGUSR1, previous)
 
     app = FastAPI(title="Production Engineering Platform", version="0.1.0", lifespan=lifespan)
     app.state.ready = False
+    app.state.drain = drain
     registry = CollectorRegistry()
     requests = Counter("factory_requests_total", "Completed application requests", ["route", "status"], registry=registry)
     errors = Counter("factory_errors_total", "Application HTTP 5xx responses or exceptions", ["route", "status"], registry=registry)

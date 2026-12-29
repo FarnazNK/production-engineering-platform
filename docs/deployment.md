@@ -45,3 +45,12 @@ jq -r '.payload' verified.json | base64 -d | jq '.predicate'
 ```
 
 Review the verified package inventory before submitting the staging change.
+
+## Termination
+
+Both overlays use an exec hook with Alpine BusyBox /bin/sh and /bin/sleep,
+which work on a read-only filesystem without a Kubernetes sleep-hook version
+dependency. Keep the single Uvicorn process as PID 1. SIGUSR1 makes readiness
+fail while requests continue for 10 seconds of endpoint propagation. Kubelet
+then sends SIGTERM. Uvicorn has 10 seconds for outstanding requests within
+the 30-second pod grace period. Measure propagation under load in the lab.

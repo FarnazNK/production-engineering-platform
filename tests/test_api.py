@@ -35,3 +35,13 @@ def test_version(monkeypatch: pytest.MonkeyPatch):
     with TestClient(create_app()) as client:
         assert client.get("/api/v1/ping").json()["version"] == "test-release"
         assert client.get("/api/ping").json() == client.get("/api/v1/ping").json()
+
+
+def test_draining_fails_readiness_while_serving():
+    app = create_app()
+    with TestClient(app) as client:
+        assert client.get("/readyz").status_code == 200
+        app.state.drain()
+        assert client.get("/readyz").status_code == 503
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/api/v1/ping").status_code == 200
