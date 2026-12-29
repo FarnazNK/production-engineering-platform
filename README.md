@@ -15,7 +15,7 @@
 | **What it is** | A platform engineering reference: service generator, CI/CD pipeline, Kubernetes delivery, monitoring and a small control plane |
 | **Problem it addresses** | Teams need a repeatable, safe way to go from "new service" to "running in production" |
 | **My role** | Sole designer and developer |
-| **Status** | Working and CI-verified locally and on GitHub Actions; Kubernetes parts are ready-to-apply configurations |
+| **Status** | Local and GitHub Actions checks, with Kubernetes manifests rendered for lab testing |
 | **Cost to run** | Free: no paid cloud services required |
 
 ## Skills demonstrated
@@ -54,17 +54,19 @@ More detail: [architecture and component interactions](docs/architecture.md).
 
 ## Verified results
 
-Local checks use separate coverage runs over factory and agents. Database cases skip in the Python suite.
+The two pytest runs measure line coverage over `factory` and `agents` separately.
+The first run skips database cases and enforces a 66% floor. The second uses
+a disposable PostgreSQL 17 database with runtime and cleanup roles.
 
 | Check | Result |
 | --- | --- |
-| Python test suite | 38 passed, 6 skipped, 66.5% coverage |
-| PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed, 20.5% coverage |
+| Python test suite | 38 passed, 6 skipped, 66.58% coverage |
+| PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed, 20.45% coverage |
 | Playwright browser journey (desktop and mobile) | Passed |
-| Container smoke tests | Passed |
-| Trivy vulnerability and secret scan | Passed |
+| Generated demo service | 4 passed, image built and both overlays rendered |
+| Read-only reference container smoke test | Passed |
+| Trivy HIGH/CRITICAL vulnerability and secret scans (reference, control plane, demo) | Passed |
 | Kubernetes configuration rendering (staging and production) | Passed |
-
 
 ## Quick start
 
@@ -141,6 +143,8 @@ docs/           Architecture, deployment, operations and runbooks
 
 ## Scope and next steps
 
+- PR checks stop before GHCR publication. Confirm the registry digest, keyless signature and SPDX attestation after a successful main push using the [verification guide](docs/deployment.md).
+- Verify Argo CD sync, PodMonitor scraping, candidate metrics, gateway routing and rollback on a live cluster.
 - Measure drain timing, in-flight request completion and NetworkPolicy enforcement in a lab cluster.
 - Run it on a live cluster to demonstrate a failed canary being stopped automatically
 - Cloud infrastructure with Terraform (AWS EKS, RDS), TLS and stronger identity
@@ -159,4 +163,4 @@ The full plan is in the [engineering roadmap](docs/roadmap.md).
 
 ---
 
-*This is an engineering reference project, not a hosted production service. The Kubernetes configurations are CI-validated and ready for a lab cluster.*
+*This is an engineering reference project, not a hosted production service. CI renders the Kubernetes configurations. Live behavior requires a lab cluster.*

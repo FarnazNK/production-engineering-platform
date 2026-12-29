@@ -59,16 +59,19 @@ def manifests(target: Path, name: str):
     prefix = name
     if len(name) > 52:
         prefix = name[:41] + "-" + sha256(name.encode()).hexdigest()[:10]
+    replacements = {
+        "factory-production": prefix + "-production",
+        "factory-staging": prefix + "-staging",
+        "canary-health": name + "-health",
+        "factory-reference-api": "factory-" + name,
+        "reference-api": json.dumps(name),  # Quote YAML booleans such as "yes".
+    }
+    tokens = re.compile("|".join(replacements))
     for folder in ("base", "staging", "production"):
         directory = Path("deploy") / folder
         (target / directory).mkdir(parents=True)
         for path in (ROOT / directory).glob("*.yaml"):
-            text = path.read_text()
-            text = text.replace("factory-production", prefix + "-production")
-            text = text.replace("factory-staging", prefix + "-staging")
-            text = text.replace("canary-health", f"{name}-health")
-            text = text.replace(": reference-api", f': "{name}"')
-            text = text.replace("reference-api", name)
+            text = tokens.sub(lambda match: replacements[match.group()], path.read_text())
             if path.name == "kustomization.yaml":
                 text = re.sub(r"(?m)^    newName: .+$", f"    newName: ghcr.io/example/{name}", text)
                 text = re.sub(r"(?m)^    digest: .+$", "    digest: sha256:" + "0" * 64, text)
@@ -87,13 +90,18 @@ def create_service(name: str, owner: str, destination: Path) -> Path:
         "metadata": {"name": name},
         "spec": {"type": "service", "lifecycle": "experimental", "owner": owner},
     }
-    readme = (ROOT / "templates/service/README.md").read_text()
+    templates = ROOT / "templates/service"
+    readme = (templates / "README.md").read_text()
+    development = (templates / "requirements-dev.txt").read_text()
+    api = (ROOT / "factory/api.py").read_text()
+    tests = (ROOT / "tests/test_api.py").read_text()
+    dockerfile = (ROOT / "Dockerfile").read_text()
     files = {
-        "main.py": (ROOT / "factory/api.py").read_text().replace("Production Engineering Platform", name),
-        "test_main.py": (ROOT / "tests/test_api.py").read_text().replace("from factory.api", "from main"),
+        "main.py": api.replace("Production Engineering Platform", name),
+        "test_main.py": tests.replace("from factory.api", "from main"),
         "requirements.txt": (ROOT / "requirements.txt").read_text(),
-        "requirements-dev.txt": "-r requirements.txt\npytest==9.0.2\nhttpx==0.28.1\n",
-        "Dockerfile": (ROOT / "Dockerfile").read_text().replace(
+        "requirements-dev.txt": development.replace("../../requirements.txt", "requirements.txt"),
+        "Dockerfile": dockerfile.replace(
             "COPY factory ./factory", "COPY main.py ."
         ).replace("factory.api:app", "main:app"),
         ".dockerignore": "**\n!main.py\n!requirements.txt\n",

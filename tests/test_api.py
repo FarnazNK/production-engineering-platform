@@ -13,6 +13,8 @@ def test_probes_and_metrics():
         metrics = client.get("/metrics").text
         assert 'factory_requests_total{route="/api/v1/ping",status="200"} 1.0' in metrics
         assert 'factory_requests_total{route="unmatched",status="404"} 1.0' in metrics
+        assert 'factory_request_duration_seconds_bucket{le="0.5",route="/api/v1/ping",status="200"}' in metrics
+        assert "factory_slow_requests_total" not in metrics
         assert "/api/missing" not in metrics
         assert 'factory_request_duration_seconds_count{route="/api/v1/ping",status="200"} 1.0' in metrics
     assert not app.state.ready

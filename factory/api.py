@@ -32,10 +32,20 @@ def create_app() -> FastAPI:
     app.state.ready = False
     app.state.drain = drain
     registry = CollectorRegistry()
-    requests = Counter("factory_requests_total", "Completed application requests", ["route", "status"], registry=registry)
-    errors = Counter("factory_errors_total", "Application HTTP 5xx responses or exceptions", ["route", "status"], registry=registry)
-    slow = Counter("factory_slow_requests_total", "Application requests slower than 500ms", ["route", "status"], registry=registry)
-    latency = Histogram("factory_request_duration_seconds", "Application request latency", ["route", "status"], registry=registry)
+    label_names = ["route", "status"]
+    requests = Counter(
+        "factory_requests_total", "Completed application requests", label_names, registry=registry
+    )
+    errors = Counter(
+        "factory_errors_total", "Application HTTP 5xx responses or exceptions", label_names, registry=registry
+    )
+    latency = Histogram(
+        "factory_request_duration_seconds",
+        "Application request latency",
+        label_names,
+        buckets=(0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10),
+        registry=registry,
+    )
 
     @app.middleware("http")
     async def measure(request: Request, call_next):
@@ -53,7 +63,6 @@ def create_app() -> FastAPI:
             labels = {"route": route, "status": str(status)}
             requests.labels(**labels).inc()
             errors.labels(**labels).inc(int(status >= 500))
-            slow.labels(**labels).inc(int(elapsed > 0.5))
             latency.labels(**labels).observe(elapsed)
 
     @app.get("/healthz")
@@ -81,7 +90,10 @@ def create_app() -> FastAPI:
             <p data-testid="service-status"><span>Operational</span></p>
             <p>Reference workload is responding. This does not indicate cluster-wide health.</p>
             </main></body></html>""",
-            headers={"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'", "X-Content-Type-Options": "nosniff"},
+            headers={
+                "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+                "X-Content-Type-Options": "nosniff",
+            },
         )
 
     @app.get("/metrics", include_in_schema=False)

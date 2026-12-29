@@ -4,6 +4,11 @@
 
 Monitor application request rate, HTTP 5xx ratio, latency, candidate sample count, pod health and resource saturation. The analysis checks candidate-specific metrics; missing traffic fails the sample gate. Do not promote a release solely because it deployed successfully.
 
+The five-minute candidate latency check subtracts the cumulative 0.5-second
+bucket increase from the histogram count increase and divides by the count.
+More than 5% slow requests fails analysis. Missing series fall back to 1.
+The independent minimum sample gate requires at least 20 requests.
+
 For an unhealthy canary, stop promotion and inspect Rollout and AnalysisRun status. If needed, abort with the Argo Rollouts plugin:
 
 ```bash
