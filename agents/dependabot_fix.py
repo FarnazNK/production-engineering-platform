@@ -19,7 +19,9 @@ from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHand
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 API_URL = "https://api.github.com"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+RETRY_STATUSES = (429, 500, 502, 503, 504)
+RETRY_DELAYS = (5, 15)  # seconds; busy free-tier models usually recover quickly
 ALLOWED_PREFIXES = ("factory/", "agents/", "scripts/", "tests/", "templates/", "migrations/")
 ALLOWED_FILES = ("requirements.txt", "requirements-dev.txt", "requirements-control.txt",
                  "requirements-browser.txt", "pyproject.toml")
@@ -167,41 +169,59 @@ def providers_from_env(env=os.environ):
 
 
 class ModelClient:
-    def __init__(self, providers, opener=None):
+    def __init__(self, providers, opener=None, sleep=time.sleep, retry_delays=RETRY_DELAYS):
         if not providers:
             raise LoopError("no model configured: set the GEMINI_API_KEY secret")
         self.providers = providers
         self.opener = opener or build_opener(ProxyHandler({}), NoRedirect())
+        self.sleep = sleep
+        self.retry_delays = retry_delays
 
     def complete(self, messages, record):
         for provider in self.providers:
-            label = f"{provider.name}/{provider.model}"
-            body = json.dumps({"model": provider.model, "messages": messages, "temperature": 0}).encode()
-            req = Request(provider.url, body, {"Authorization": f"Bearer {provider.key}",
-                                               "Content-Type": "application/json"})
-            started = time.monotonic()
-            try:
-                with self.opener.open(req, timeout=120) as response:
-                    raw = response.read(2_000_000)
-                    status = getattr(response, "status", 200)
-                try:
-                    data = json.loads(raw)
-                    content = data["choices"][0]["message"]["content"]
-                except (ValueError, KeyError, IndexError, TypeError):
-                    raise ValueError(f"HTTP {status}, unexpected body: {redact(raw[:300].decode(errors='replace'))}")
-            except HTTPError as exc:  # fall back to the next free provider
-                record.events.append(f"{label}: HTTP {exc.code} {redact(exc.read(300).decode(errors='replace'))}")
-                continue
-            except (OSError, ValueError) as exc:
-                record.events.append(f"{label}: {type(exc).__name__}: {exc}")
-                continue
-            record.model_seconds += time.monotonic() - started
-            usage = data.get("usage") or {}
-            record.prompt_tokens += usage.get("prompt_tokens", 0)
-            record.completion_tokens += usage.get("completion_tokens", 0)
-            record.model = label
-            return content
+            content = self._complete_with_retries(provider, messages, record)
+            if content is not None:
+                return content
         raise LoopError("no model answered: " + " | ".join(record.events))
+
+    def _complete_with_retries(self, provider, messages, record):
+        """Retry a provider on busy/rate-limit statuses before falling back to the next one."""
+        for delay in (*self.retry_delays, None):
+            content, status = self._complete_once(provider, messages, record)
+            if content is not None or status not in RETRY_STATUSES or delay is None:
+                return content
+            record.events.append(f"{provider.name}/{provider.model}: retrying in {delay}s")
+            self.sleep(delay)
+        return None
+
+    def _complete_once(self, provider, messages, record):
+        """Return (content, None) on success or (None, http_status_or_None) on failure."""
+        label = f"{provider.name}/{provider.model}"
+        body = json.dumps({"model": provider.model, "messages": messages, "temperature": 0}).encode()
+        req = Request(provider.url, body, {"Authorization": f"Bearer {provider.key}",
+                                           "Content-Type": "application/json"})
+        started = time.monotonic()
+        try:
+            with self.opener.open(req, timeout=120) as response:
+                raw = response.read(2_000_000)
+                status = getattr(response, "status", 200)
+            try:
+                data = json.loads(raw)
+                content = data["choices"][0]["message"]["content"]
+            except (ValueError, KeyError, IndexError, TypeError):
+                raise ValueError(f"HTTP {status}, unexpected body: {redact(raw[:300].decode(errors='replace'))}")
+        except HTTPError as exc:
+            record.events.append(f"{label}: HTTP {exc.code} {redact(exc.read(300).decode(errors='replace'))}")
+            return None, exc.code
+        except (OSError, ValueError) as exc:
+            record.events.append(f"{label}: {type(exc).__name__}: {exc}")
+            return None, None
+        record.model_seconds += time.monotonic() - started
+        usage = data.get("usage") or {}
+        record.prompt_tokens += usage.get("prompt_tokens", 0)
+        record.completion_tokens += usage.get("completion_tokens", 0)
+        record.model = label
+        return content, None
 
 
 def build_messages(log, diff, sources):
