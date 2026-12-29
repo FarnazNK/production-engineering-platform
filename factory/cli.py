@@ -44,13 +44,15 @@ def register(name: str, owner: str) -> None:
 
 def workflow(name: str) -> str:
     text = (ROOT / ".github/workflows/ci.yml").read_text()
-    for section in ("sample", "dependency", "checks"):
+    sections = {
+        "sample": "",
+        "dependency": "    needs: verify\n",
+        "checks": "      - run: python -m pip check\n      - run: python -m pytest -q\n",
+    }
+    for section, replacement in sections.items():
         before, rest = text.split(f"# Begin platform {section}\n")
         _, after = rest.split(f"# End platform {section}\n")
-        tests = ""
-        if section == "checks":
-            tests = "      - run: python -m pip check\n      - run: python -m pytest -q\n"
-        text = before.rstrip() + "\n" + tests + after
+        text = before.rstrip() + "\n" + replacement + after
     return text.replace("reference-api", name)
 
 

@@ -38,9 +38,6 @@ jobs:
           cache: 'false'
   # End platform sample
   verify:
-    # Begin platform dependency
-    needs: sample
-    # End platform dependency
     outputs:
       digest: ${{ steps.image.outputs.digest }}
     runs-on: ubuntu-latest
@@ -124,7 +121,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   publish:
-    needs: verify
+    # Begin platform dependency
+    needs: [sample, verify]
+    # End platform dependency
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20

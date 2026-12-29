@@ -94,3 +94,13 @@ def test_generated_drain_window(tmp_path):
         command = container["lifecycle"]["preStop"]["exec"]["command"]
         assert command[-1] == "kill -USR1 1 && sleep 10"
         assert probe["failureThreshold"] * probe["periodSeconds"] < 10
+
+
+def test_generated_workflow_jobs(tmp_path):
+    service = create_service("demo-api", "platform", tmp_path)
+    workflow = (service / ".github/workflows/ci.yml").read_text()
+    assert "sample" not in workflow
+    jobs = yaml.safe_load(workflow)["jobs"]
+    assert set(jobs) == {"verify", "publish"}
+    assert "needs" not in jobs["verify"]
+    assert jobs["publish"]["needs"] == "verify"
