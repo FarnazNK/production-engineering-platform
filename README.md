@@ -63,6 +63,13 @@ More detail: [architecture and component interactions](docs/architecture.md).
 | Read-only reference container smoke test | Passed |
 | Trivy HIGH/CRITICAL vulnerability and secret scans (reference, control plane, demo) | Passed |
 | Kubernetes configuration rendering (staging and production) | Passed |
+| [First signed release on main](https://github.com/FarnazNK/production-engineering-platform/actions/runs/52583420791) | Published the tested image and verified its signature and software inventory (SPDX) |
+
+The first public image has digest `sha256:6708ab384d24bc037c23a0e45e96d18315e3eeafed0a54d6aca3a935043de344`. To check who signed it, run this with Cosign.
+
+```bash
+cosign verify --certificate-identity https://github.com/FarnazNK/production-engineering-platform/.github/workflows/ci.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/farnaznk/production-engineering-platform/reference-api@sha256:6708ab384d24bc037c23a0e45e96d18315e3eeafed0a54d6aca3a935043de344
+```
 
 ## Quick start
 
