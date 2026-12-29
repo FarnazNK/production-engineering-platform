@@ -5,13 +5,12 @@ loop's fix makes the tests pass without removing tests or assertions.
 """
 import argparse
 import json
-import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-from agents.dependabot_fix import ModelClient, repair
+from agents.dependabot_fix import ModelClient, providers_from_env, repair
 
 CASES = Path(__file__).resolve().parent.parent / "evals" / "fix_loop"
 
@@ -48,7 +47,7 @@ def report(results):
     for r in results:
         if not r["passed"] and r["reason"]:
             lines.append(f"\n- {r['case']}: {r['reason'][:300]}")
-    lines += ["", "Cost: $0 (GitHub Models free tier)."]
+    lines += ["", "Cost: $0 (free-tier models only)."]
     return "\n".join(lines) + "\n"
 
 
@@ -56,7 +55,11 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", default="fix-loop-eval")
     args = parser.parse_args(argv)
-    client = ModelClient(os.environ["GITHUB_TOKEN"])
+    providers = providers_from_env()
+    if not providers:
+        print("::notice::Fix loop eval skipped: no GEMINI_API_KEY secret is set.")
+        return 0
+    client = ModelClient(providers)
     results = [run_case(json.loads(p.read_text()), client) for p in sorted(CASES.glob("*.json"))]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

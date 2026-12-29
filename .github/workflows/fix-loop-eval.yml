@@ -9,13 +9,12 @@ permissions:
   contents: read
 jobs:
   eval:
-    # GitHub Models is not available to pull requests from forks.
+    # Secrets are not available to pull requests from forks.
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      models: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -26,12 +25,15 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - name: Run recorded failure cases against the loop
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          FIX_LOOP_GEMINI_MODEL: ${{ vars.FIX_LOOP_GEMINI_MODEL }}
+          FIX_LOOP_OPENROUTER_MODEL: ${{ vars.FIX_LOOP_OPENROUTER_MODEL }}
         run: |
           set +e
           python -m agents.dependabot_fix_eval --out "$RUNNER_TEMP/eval"
           status=$?
-          cat "$RUNNER_TEMP/eval/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/eval/summary.md" ]; then cat "$RUNNER_TEMP/eval/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           exit $status
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

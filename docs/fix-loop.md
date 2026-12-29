@@ -24,14 +24,17 @@ first one that has had fewer than two repair attempts.
 ## Why it is shaped this way
 
 - **Split permissions.** The job that installs and tests the updated dependency only has read
-  access and `models: read`. A compromised package could change its output, so the write job
-  validates the patch again from trusted code.
+  access. Dependencies are installed in a step with no model keys, and tests run with the keys and
+  GitHub token removed from the environment. A compromised package could still change the job's
+  output, so the write job validates the patch again from trusted code.
 - **Human review.** The loop never merges. If the repository does not allow Actions to create pull
   requests, it pushes the branch and comments with the branch name instead.
 - **Polling instead of `workflow_run`.** Runs started by Dependabot events get restricted tokens;
   a schedule runs as the repository and keeps one code path.
-- **Free.** GitHub Models is included for public repositories, within its rate limits. Each run
-  records cost as $0 along with tokens, attempts and model time.
+- **Free.** The Gemini API free tier needs no card; an optional OpenRouter free model is the
+  fallback. Free-tier prompts may be used by the provider to improve its products, which is
+  acceptable here because the repository and its CI logs are public. Each run records cost as $0
+  along with tokens, attempts and model time.
 
 ## Outcomes
 
@@ -47,9 +50,12 @@ first one that has had fewer than two repair attempts.
 
 `evals/fix_loop/` holds recorded failures rebuilt as tiny repositories. A case passes only if the
 tests pass and no test files, test functions or assertions were removed. Run them with
-`python -m agents.dependabot_fix_eval` (needs a token with `models: read`) or through the
+`GEMINI_API_KEY=... python -m agents.dependabot_fix_eval` or through the
 **Fix loop eval** workflow.
 
-## Turning it on or off
+## Setup and off switch
 
-Set the repository variable `FIX_LOOP_ENABLED` to `true` to enable it; any other value stops it.
+- Secret `GEMINI_API_KEY`: a free key from Google AI Studio (required).
+- Optional: secret `OPENROUTER_API_KEY` and variable `FIX_LOOP_OPENROUTER_MODEL` (a `:free` model).
+- Optional: variable `FIX_LOOP_GEMINI_MODEL` to change the Gemini model.
+- Variable `FIX_LOOP_ENABLED` set to `true` turns the loop on; any other value stops it.

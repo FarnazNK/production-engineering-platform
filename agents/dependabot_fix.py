@@ -16,9 +16,10 @@ from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
-MODELS_URL = "https://models.github.ai/inference/chat/completions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 API_URL = "https://api.github.com"
-DEFAULT_MODELS = ("openai/gpt-4.1-mini", "openai/gpt-4.1-nano")
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash-lite"
 ALLOWED_PREFIXES = ("factory/", "agents/", "scripts/", "tests/", "templates/", "migrations/")
 ALLOWED_FILES = ("requirements.txt", "requirements-dev.txt", "requirements-control.txt",
                  "requirements-browser.txt", "pyproject.toml")
@@ -141,23 +142,43 @@ class RunRecord:
     outcome: str = "not-started"
     diagnosis: str = ""
     reason: str = ""
-    cost_usd: float = 0.0  # GitHub Models free tier for public repositories
+    cost_usd: float = 0.0  # free tiers only; the loop has no paid provider
     events: list = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    url: str
+    key: str
+    model: str
+
+
+def providers_from_env(env=os.environ):
+    """Gemini free tier first, then an optional OpenRouter free model."""
+    found = []
+    if env.get("GEMINI_API_KEY"):
+        found.append(Provider("gemini", GEMINI_URL, env["GEMINI_API_KEY"],
+                              env.get("FIX_LOOP_GEMINI_MODEL") or DEFAULT_GEMINI_MODEL))
+    if env.get("OPENROUTER_API_KEY") and env.get("FIX_LOOP_OPENROUTER_MODEL"):
+        found.append(Provider("openrouter", OPENROUTER_URL, env["OPENROUTER_API_KEY"],
+                              env["FIX_LOOP_OPENROUTER_MODEL"]))
+    return found
+
+
 class ModelClient:
-    def __init__(self, token, models=DEFAULT_MODELS, opener=None):
-        self.token, self.models = token, models
+    def __init__(self, providers, opener=None):
+        if not providers:
+            raise LoopError("no model configured: set the GEMINI_API_KEY secret")
+        self.providers = providers
         self.opener = opener or build_opener(ProxyHandler({}), NoRedirect())
 
     def complete(self, messages, record):
-        last = None
-        for model in self.models:
-            body = json.dumps({"model": model, "messages": messages, "temperature": 0}).encode()
-            req = Request(MODELS_URL, body, {"Authorization": f"Bearer {self.token}",
-                                             "Content-Type": "application/json",
-                                             "Accept": "application/vnd.github+json",
-                                             "X-GitHub-Api-Version": "2022-11-28"})
+        for provider in self.providers:
+            label = f"{provider.name}/{provider.model}"
+            body = json.dumps({"model": provider.model, "messages": messages, "temperature": 0}).encode()
+            req = Request(provider.url, body, {"Authorization": f"Bearer {provider.key}",
+                                               "Content-Type": "application/json"})
             started = time.monotonic()
             try:
                 with self.opener.open(req, timeout=120) as response:
@@ -165,24 +186,21 @@ class ModelClient:
                     status = getattr(response, "status", 200)
                 try:
                     data = json.loads(raw)
-                    data["choices"][0]["message"]["content"]
+                    content = data["choices"][0]["message"]["content"]
                 except (ValueError, KeyError, IndexError, TypeError):
-                    raise ValueError(f"HTTP {status}, unexpected body: {raw[:300]!r}")
-            except HTTPError as exc:  # fall back to the next free model
-                detail = redact(exc.read(500).decode(errors="replace"))
-                last = f"{model}: HTTP {exc.code} {detail}"
-                record.events.append(last)
+                    raise ValueError(f"HTTP {status}, unexpected body: {redact(raw[:300].decode(errors='replace'))}")
+            except HTTPError as exc:  # fall back to the next free provider
+                record.events.append(f"{label}: HTTP {exc.code} {redact(exc.read(300).decode(errors='replace'))}")
                 continue
             except (OSError, ValueError) as exc:
-                last = f"{model}: {type(exc).__name__}: {exc}"
-                record.events.append(last)
+                record.events.append(f"{label}: {type(exc).__name__}: {exc}")
                 continue
             record.model_seconds += time.monotonic() - started
             usage = data.get("usage") or {}
             record.prompt_tokens += usage.get("prompt_tokens", 0)
             record.completion_tokens += usage.get("completion_tokens", 0)
-            record.model = model
-            return data["choices"][0]["message"]["content"]
+            record.model = label
+            return content
         raise LoopError("no model answered: " + " | ".join(record.events))
 
 
@@ -215,7 +233,8 @@ def related_sources(root, log, limit=MAX_FILES + 2):
 
 
 def run_tests(root, command):
-    env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_TOKEN", "GH_TOKEN")}
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GITHUB_TOKEN", "GH_TOKEN", "GEMINI_API_KEY", "OPENROUTER_API_KEY")}
     result = subprocess.run(command, cwd=root, shell=True, capture_output=True, text=True,
                             timeout=1200, env=env)
     return result.returncode == 0, tail(redact(result.stdout + result.stderr), MAX_LOG_CHARS)
@@ -357,7 +376,7 @@ def main(argv=None):
     log = "\n".join(gh.get(f"actions/jobs/{job}/logs", raw=True) for job in candidate["jobs"])
     diff = subprocess.run(["git", "diff", candidate["base"], "HEAD"], cwd=args.root,
                           capture_output=True, text=True, check=True).stdout
-    record = repair(args.root, candidate["pr"], log, diff, ModelClient(token), args.test_command)
+    record = repair(args.root, candidate["pr"], log, diff, ModelClient(providers_from_env()), args.test_command)
     if record.outcome == "verified":
         patch = subprocess.run(["git", "diff"], cwd=args.root, capture_output=True, text=True, check=True).stdout
         (out / "fix.patch").write_text(patch)

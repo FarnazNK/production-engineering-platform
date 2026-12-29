@@ -129,7 +129,7 @@ failed Dependabot PR → collect failing log + dependency diff → model propose
       → apply → run the tests → passed: open a PR for review / failed: retry once, then report
 ```
 
-- **Model**: GitHub Models (`gpt-4.1-mini`, falling back to `gpt-4.1-nano`) through the workflow's own token. Free for public repositories; no API keys stored.
+- **Model**: Gemini API free tier (`gemini-2.5-flash-lite` by default), with an optional OpenRouter free model as fallback. Keys are repository secrets; no paid tier is used.
 - **Guardrails**: edits only code, tests and requirement files the failure points to, at most 3 files and 200 changed lines. Logs are redacted and passed as untrusted data. The job that runs the tests has read-only access; a separate job re-checks the patch before pushing. It never merges and stops after 2 attempts per PR.
 - **Evals**: recorded upgrade failures (httpx 0.28, pytest 8, and the same failure with a prompt injection in the log) are scored on every change to the loop. [Eval workflow](.github/workflows/fix-loop-eval.yml)
 - **Run records**: every run reports model, attempts, tokens, model time and cost in the job summary.

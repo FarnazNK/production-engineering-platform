@@ -229,10 +229,30 @@ class FlakyOpener:
                                         "usage": {"prompt_tokens": 50, "completion_tokens": 5}}).encode())
 
 
+PROVIDERS = [loop.Provider("gemini", "https://g", "k1", "g-model"),
+             loop.Provider("openrouter", "https://o", "k2", "o-model")]
+
+
 def test_model_client_falls_back_and_records_usage():
     opener = FlakyOpener()
     record = loop.RunRecord(pr=1)
-    assert loop.ModelClient("t", opener=opener).complete([], record) == "{}"
-    assert opener.models == list(loop.DEFAULT_MODELS)
-    assert record.model == loop.DEFAULT_MODELS[1] and record.prompt_tokens == 50
+    assert loop.ModelClient(PROVIDERS, opener=opener).complete([], record) == "{}"
+    assert opener.models == ["g-model", "o-model"]
+    assert record.model == "openrouter/o-model" and record.prompt_tokens == 50
     assert "rate limited" in record.events[0]
+
+
+def test_providers_from_env():
+    assert loop.providers_from_env({}) == []
+    with pytest.raises(loop.LoopError):
+        loop.ModelClient([])
+    gemini_only = loop.providers_from_env({"GEMINI_API_KEY": "k", "OPENROUTER_API_KEY": "o"})
+    assert [p.model for p in gemini_only] == [loop.DEFAULT_GEMINI_MODEL]
+    both = loop.providers_from_env({"GEMINI_API_KEY": "k", "FIX_LOOP_GEMINI_MODEL": "g",
+                                    "OPENROUTER_API_KEY": "o", "FIX_LOOP_OPENROUTER_MODEL": "m"})
+    assert [(p.name, p.model) for p in both] == [("gemini", "g"), ("openrouter", "m")]
+
+
+def test_eval_skips_without_key(monkeypatch, tmp_path):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    assert evals.main(["--out", str(tmp_path)]) == 0
