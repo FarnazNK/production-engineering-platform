@@ -12,8 +12,8 @@ on:
 permissions:
   contents: read
 jobs:
-  # Used by factory/cli.py to build generated service pipelines. Do not remove.
   # Begin platform sample
+  # Used by factory/cli.py to build generated service pipelines. Do not remove.
   sample:
     runs-on: ubuntu-latest
     timeout-minutes: 20
