@@ -1,3 +1,5 @@
+from urllib.error import HTTPError
+import io
 import json
 import subprocess
 import sys
@@ -240,6 +242,35 @@ def test_model_client_falls_back_and_records_usage():
     assert opener.models == ["g-model", "o-model"]
     assert record.model == "openrouter/o-model" and record.prompt_tokens == 50
     assert "rate limited" in record.events[0]
+
+
+class BusyThenOkOpener:
+    def __init__(self, busy=1):
+        self.calls, self.busy = 0, busy
+
+    def open(self, req, timeout=None):
+        self.calls += 1
+        if self.calls <= self.busy:
+            raise HTTPError(req.full_url, 503, "busy", {}, io.BytesIO(b'{"error": "high demand"}'))
+        return FakeResponse(json.dumps({"choices": [{"message": {"content": "{}"}}]}).encode())
+
+
+def test_model_client_retries_busy_provider_before_falling_back():
+    slept = []
+    opener = BusyThenOkOpener(busy=2)
+    record = loop.RunRecord(pr=1)
+    client = loop.ModelClient(PROVIDERS[:1], opener=opener, sleep=slept.append)
+    assert client.complete([], record) == "{}"
+    assert opener.calls == 3 and slept == list(loop.RETRY_DELAYS)
+    assert record.model == "gemini/g-model"
+
+
+def test_model_client_gives_up_after_retries():
+    opener = BusyThenOkOpener(busy=99)
+    record = loop.RunRecord(pr=1)
+    with pytest.raises(loop.LoopError):
+        loop.ModelClient(PROVIDERS[:1], opener=opener, sleep=lambda _: None).complete([], record)
+    assert opener.calls == len(loop.RETRY_DELAYS) + 1
 
 
 def test_providers_from_env():
