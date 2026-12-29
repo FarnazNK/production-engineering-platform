@@ -124,6 +124,28 @@ comma-separated model list, or run
 `GEMINI_API_KEY=... python -m agents.dependabot_fix_eval --compare-models <models>`. Use flash-lite
 models for repeat runs: they have the highest free daily limits.
 
+## Eval repair mode (other repositories)
+
+The same loop can fix a failing eval instead of a failing Dependabot update
+(`agents/eval_repair.py`, `.github/workflows/eval-repair.yml`). A target file in
+`targets/` names a repository, the files the model may edit, read-only context and the
+test command. The flow is eval first:
+
+1. A live eval case fails in the target repository.
+2. A person writes deterministic tests that pin down what the case needs. They fail.
+3. The workflow is run by hand on that branch. The model sees the failing output, the
+   tests and eval cases as read-only `<untrusted>` data, and the editable files. It
+   replies with find-and-replace edits.
+4. The edit is applied only to listed files, at most 3 files and 200 changed lines. Tests
+   cannot be edited, and an edit that removes tests or assertions is rejected. The tests
+   run again. Two attempts, with the test output fed back after a failure.
+5. A verified edit is uploaded as `fix.patch`. The workflow only reads the target; a
+   person reviews the patch and applies it as a pull request. Nothing is merged
+   automatically, and the deterministic tests do not replace a live re-run of the eval.
+
+The first target is FinVision's Calculator agent (`targets/finvision.json`), which may only
+edit `ai-service/app/way_out.py`.
+
 ## Setup and off switch
 
 - Secret `GEMINI_API_KEY`: a free key from Google AI Studio (required).

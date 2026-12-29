@@ -1,0 +1,77 @@
+name: Eval repair loop
+# Points the fix loop at a failing eval in another of the owner's repositories.
+# Run by hand with a target (a file in targets/) and the branch whose tests fail.
+# Off unless the repository variable FIX_LOOP_ENABLED is "true". It only reads the
+# target, which is public, and writes a patch artifact; a person reviews and applies
+# it. Model calls use the Gemini API free tier.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target in targets/
+        type: choice
+        options: [finvision]
+      ref:
+        description: Branch of the target whose tests fail
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: eval-repair-${{ inputs.target }}
+  cancel-in-progress: false
+jobs:
+  repair:
+    if: vars.FIX_LOOP_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: trusted
+          persist-credentials: false
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
+        with:
+          python-version: '3.12'
+      - id: target
+        working-directory: trusted
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from agents.eval_repair import load_target
+          print("repo=" + load_target(os.environ["TARGET"])["repo"])
+          PY
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ steps.target.outputs.repo }}
+          ref: ${{ inputs.ref }}
+          path: candidate
+          persist-credentials: false
+      - name: Install the target's dependencies (no model keys in this step)
+        working-directory: candidate
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          eval "$(python -c "import json,os;print(json.load(open('../trusted/targets/'+os.environ['TARGET']+'.json'))['install'])")"
+      - name: Propose and verify a fix
+        working-directory: trusted
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FIX_LOOP_GEMINI_MODEL: ${{ vars.FIX_LOOP_GEMINI_MODEL }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          python -m agents.eval_repair --target "$TARGET" --root ../candidate --out "$RUNNER_TEMP/eval-repair"
+          cat "$RUNNER_TEMP/eval-repair/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/eval-repair/fix.patch" ]; then
+            printf '\n<details><summary>Proposed patch</summary>\n\n```diff\n' >> "$GITHUB_STEP_SUMMARY"
+            cat "$RUNNER_TEMP/eval-repair/fix.patch" >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n</details>\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: eval-repair-${{ inputs.target }}
+          path: ${{ runner.temp }}/eval-repair/
+          retention-days: 14

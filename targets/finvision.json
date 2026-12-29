@@ -1,0 +1,14 @@
+{
+  "repo": "FarnazNK/finvision",
+  "description": "Calculator agent in FinVision. The failing tests come from live eval cases in ai-service/evals/calculator_cases.json.",
+  "editable": ["ai-service/app/way_out.py"],
+  "context": ["ai-service/tests/test_way_out_eval_cases.py", "ai-service/evals/calculator_cases.json"],
+  "tests_dir": "ai-service/tests",
+  "install": "python -m pip install -r ai-service/requirements-dev.txt",
+  "test_command": "cd ai-service && python -m pytest -q -p no:cacheprovider tests/test_way_out_eval_cases.py tests/test_way_out.py tests/test_privacy.py tests/test_mcp_server.py",
+  "rules": [
+    "The model inside FinVision must never see an amount of money: never add an amount, balance, fee or exchange rate to anything the agent is told.",
+    "Keep every existing field, tool and message unless a failing test requires a change.",
+    "Use only data the module already has, such as ITEMS, PAPERS and the request's steps."
+  ]
+}

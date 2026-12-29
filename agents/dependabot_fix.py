@@ -252,9 +252,9 @@ def related_sources(root, log, limit=MAX_FILES + 2):
     return {p: Path(root, p).read_text()[:MAX_FILE_BYTES] for p in found[:limit]}
 
 
-def count_checks(root):
-    """Count test files, test functions and assertions under tests/."""
-    tests = sorted(Path(root, "tests").rglob("test_*.py"))
+def count_checks(root, tests_dir="tests"):
+    """Count test files, test functions and assertions under tests_dir."""
+    tests = sorted(Path(root, tests_dir).rglob("test_*.py"))
     text = "".join(p.read_text(errors="replace") for p in tests)
     return len(tests), text.count("def test_"), text.count("assert") + text.count("pytest.raises")
 
