@@ -70,3 +70,16 @@ dry-run-publish job downloads them, installs Skopeo and Cosign, compares
 the manifest digest with the verify output and validates the package inventory
 against the SPDX 2.3 schema. Check the run summary for the verified digest.
 Registry login, push, signing and attestation run exclusively on main pushes.
+
+## Verification boundaries
+
+PR checks build, smoke-test and scan the reference image and generate its SBOM.
+They also scan the control plane and run the generated demo's tests, build,
+scan and manifest rendering. PR checks stop before GHCR publication. A manual
+rehearsal checks artifact transfer and integrity. Confirm the actual GHCR
+digest, keyless signature and attestation after the main push.
+
+In a lab cluster, verify Argo CD sync, PodMonitor scraping, candidate metrics,
+gateway routing, NetworkPolicy enforcement and rollback. Measure endpoint
+removal and in-flight request completion under load. Exercise a failed canary
+and confirm that Argo Rollouts stops it automatically.

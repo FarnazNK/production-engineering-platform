@@ -15,7 +15,7 @@
 | **What it is** | A platform engineering reference: service generator, CI/CD pipeline, Kubernetes delivery, monitoring and a small control plane |
 | **Problem it addresses** | Teams need a repeatable, safe way to go from "new service" to "running in production" |
 | **My role** | Sole designer and developer |
-| **Status** | Local and GitHub Actions checks, with Kubernetes manifests rendered for lab testing |
+| **Status** | Working and tested on GitHub Actions; Kubernetes configurations are ready for a lab cluster. |
 | **Cost to run** | Free: no paid cloud services required |
 
 ## Skills demonstrated
@@ -29,7 +29,7 @@
 - **Testing**: unit, database integration, browser (Playwright) and container smoke tests
 - **GitOps**: Argo CD with reviewed, Git-driven deployments
 
-## Architecture
+## How it works
 
 ```mermaid
 flowchart LR
@@ -41,12 +41,12 @@ flowchart LR
     F -->|"Unhealthy?<br/>Stop the rollout"| E
 ```
 
-1. **Generate**: a command-line tool creates a new FastAPI service with tests, ownership metadata, CI, metrics and Kubernetes overlays.
-2. **Test & scan**: every change runs the test suite and a security scan. Images with high or critical vulnerabilities are blocked.
-3. **Publish**: on main, CI pushes the scanned manifest to GHCR, compares digests, signs with Cosign and attests the SPDX inventory.
-4. **Staging**: verify the signature and SBOM, review the staging digest in Git and manually sync Argo CD.
-5. **Production**: the same image goes to production, where it starts on 20% of servers, then 50%, with health checks between steps.
-6. **Monitor**: if errors exceed 1% or more than 5% of requests are slow, the rollout stops.
+1. **Generate** a new service with one command. It comes with its own tests, release pipeline, monitoring and Kubernetes setup.
+2. **Test and scan** the service. The pipeline blocks releases if tests fail or the security scan finds serious problems.
+3. **Publish** only the image that passed those checks. The pipeline signs it so teams can verify its origin and attaches a list of the software inside.
+4. **Try it in staging** first. A reviewer checks the proposed release in Git before the team deploys it.
+5. **Roll out gradually** in production. The same image runs on 20% of the service instances, then 50%, with health checks between steps.
+6. **Monitor** the new version. The rollout stops if errors exceed 1% or more than 5% of requests take longer than half a second.
 
 A separate **control plane** records which services exist. It uses token authentication and PostgreSQL, and safely handles repeated requests, so a retried call never creates a duplicate.
 
@@ -54,14 +54,10 @@ More detail: [architecture and component interactions](docs/architecture.md).
 
 ## Verified results
 
-The two pytest runs measure line coverage over `factory` and `agents` separately.
-The first run skips database cases and enforces a 66% floor. The second uses
-a disposable PostgreSQL 17 database with runtime and cleanup roles.
-
 | Check | Result |
 | --- | --- |
-| Python test suite | 38 passed, 6 skipped, 66.58% coverage |
-| PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed, 20.45% coverage |
+| Python test suite | 42 passed, 6 database tests run separately |
+| PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed |
 | Playwright browser journey (desktop and mobile) | Passed |
 | Generated demo service | 4 passed, image built and both overlays rendered |
 | Read-only reference container smoke test | Passed |
@@ -94,10 +90,8 @@ python -m pytest -q
 ```
 
 Use the generated directory as a standalone repository for GitHub Actions.
-Platform CI tests, renders, builds and scans a disposable demo without publishing it.
-To register during generation, set FACTORY_CONTROL_URL to http://127.0.0.1:8081,
-export FACTORY_CONTROL_TOKEN from your local credentials and append --register.
-Registration is opt-in. A failed request leaves the generated directory in place.
+For optional registration, start the control plane and export `FACTORY_CONTROL_URL=http://127.0.0.1:8081`
+and your local `FACTORY_CONTROL_TOKEN`. Add `--register` to the generation command.
 
 **Start the control plane**
 
@@ -121,8 +115,10 @@ Both tools are deterministic Python scripts, not AI agents.
 
 ## Engineering highlights
 
-For technical reviewers:
-
+- **Test coverage** — CI measures line coverage over `factory` and `agents` in two separate runs. The Python suite reached 67.15% with a 66% floor. Integration tests reached 19.95% using runtime and cleanup roles in a disposable PostgreSQL 17 database.
+- **Build-once publishing** — CI smoke-tests and scans one OCI image. Skopeo preserves its digest during upload to GHCR. CI compares the registry digest with the scanned digest before Cosign keyless signing via GitHub OIDC and SPDX SBOM attestation. [Workflow](.github/workflows/ci.yml)
+- **Graceful shutdown** — The `preStop` hook sends SIGUSR1 to fail readiness and waits 10 seconds for endpoint updates before SIGTERM. Two failed probes at two-second intervals fit inside that window. [Deployment](docs/deployment.md)
+- **Slow-request analysis** — The canary check subtracts the cumulative 0.5-second histogram bucket increase from the total count increase and divides by the total increase to estimate the share of slow requests over five minutes. Missing data fails the gate. [Analysis](deploy/production/analysis.yaml)
 - **Duplicate-safe registration**: idempotency keys with payload fingerprints. The write and the stored response commit in a single transaction, and this is tested under concurrent requests. [Source](factory/idempotency.py)
 - **Least-privilege database access**: separate owner, runtime and cleanup roles. Cleanup runs through a restricted function with a fixed search path and a bounded batch size. [Source](factory/database_roles.py), [migrations](migrations/versions/)
 - **Canary analysis scoped to the new version**: Prometheus metrics are labelled by rollout hash, so the new version is judged on its own traffic. Missing data counts as a failure. [Rollout](deploy/production/rollout.yaml), [analysis](deploy/production/analysis.yaml)
@@ -141,12 +137,11 @@ tests/          Unit and integration tests
 docs/           Architecture, deployment, operations and runbooks
 ```
 
-## Scope and next steps
+## What I'd build next
 
-- PR checks stop before GHCR publication. Confirm the registry digest, keyless signature and SPDX attestation after a successful main push using the [verification guide](docs/deployment.md).
-- Verify Argo CD sync, PodMonitor scraping, candidate metrics, gateway routing and rollback on a live cluster.
-- Measure drain timing, in-flight request completion and NetworkPolicy enforcement in a lab cluster.
-- Run it on a live cluster to demonstrate a failed canary being stopped automatically
+- Demonstrate a failed canary being stopped automatically on a live cluster
+- Measure zero-downtime rollouts and network-policy enforcement in a lab cluster
+- Move generated-service files to dedicated templates
 - Cloud infrastructure with Terraform (AWS EKS, RDS), TLS and stronger identity
 
 The full plan is in the [engineering roadmap](docs/roadmap.md).
@@ -160,7 +155,3 @@ The full plan is in the [engineering roadmap](docs/roadmap.md).
 - [Browser and production automation](docs/agents.md)
 - [Operations and incident response](docs/operations.md)
 - [Security policy](SECURITY.md)
-
----
-
-*This is an engineering reference project, not a hosted production service. CI renders the Kubernetes configurations. Live behavior requires a lab cluster.*
