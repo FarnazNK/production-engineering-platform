@@ -46,7 +46,7 @@ def workflow(name: str) -> str:
     text = (ROOT / ".github/workflows/ci.yml").read_text()
     sections = {
         "sample": "",
-        "dependency": "    needs: verify\n",
+        "dependency": "    needs: &release-gates verify\n",
         "checks": "      - run: python -m pip check\n      - run: python -m pytest -q\n",
     }
     lines = text.splitlines(keepends=True)

@@ -54,3 +54,19 @@ dependency. Keep the single Uvicorn process as PID 1. SIGUSR1 makes readiness
 fail while requests continue for 10 seconds of endpoint propagation. Kubelet
 then sends SIGTERM. Uvicorn has 10 seconds for outstanding requests within
 the 30-second pod grace period. Measure propagation under load in the lab.
+
+## Rehearse publication
+
+In GitHub Actions, select **Factory CI → Run workflow**, choose the PR branch,
+enable **dry_run_publish** and start the run. From the checked-out branch:
+
+```bash
+gh workflow run ci.yml --ref "$(git branch --show-current)" -f dry_run_publish=true
+```
+
+The default is false. With the input enabled, verification uploads the OCI
+layout and inventory. After both platform checks pass, the read-only
+dry-run-publish job downloads them, installs Skopeo and Cosign, compares
+the manifest digest with the verify output and validates the package inventory
+against the SPDX 2.3 schema. Check the run summary for the verified digest.
+Registry login, push, signing and attestation run exclusively on main pushes.

@@ -101,9 +101,13 @@ def test_generated_workflow_jobs(tmp_path):
     workflow = (service / ".github/workflows/ci.yml").read_text()
     assert "sample" not in workflow
     jobs = yaml.safe_load(workflow)["jobs"]
-    assert set(jobs) == {"verify", "publish"}
+    assert set(jobs) == {"verify", "publish", "dry-run-publish"}
     assert "needs" not in jobs["verify"]
     assert jobs["publish"]["needs"] == "verify"
+    dry_run = jobs["dry-run-publish"]
+    assert dry_run["needs"] == "verify"
+    assert dry_run["permissions"] == {"contents": "read"}
+    assert dry_run["steps"] == jobs["publish"]["steps"][:-1]
 
 
 @pytest.mark.parametrize("copies,problem", [(0, "Missing"), (2, "Duplicated")])

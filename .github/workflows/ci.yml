@@ -1,6 +1,11 @@
 name: Factory CI
 on:
   workflow_dispatch:
+    inputs:
+      dry_run_publish:
+        description: Validate the release artifact without publishing
+        type: boolean
+        default: false
   pull_request:
   push:
     branches: [main]
@@ -113,7 +118,9 @@ jobs:
           kubectl kustomize deploy/staging >/tmp/staging.yaml
           kubectl kustomize deploy/production >/tmp/production.yaml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && inputs.dry_run_publish)
         with:
           name: verified-image
           path: |
@@ -123,7 +130,7 @@ jobs:
           retention-days: 1
   publish:
     # Begin platform dependency
-    needs: [sample, verify]
+    needs: &release-gates [sample, verify]
     # End platform dependency
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -133,20 +140,46 @@ jobs:
       packages: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - &download-image
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: verified-image
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - &install-cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - &verify-release
+        name: Verify OCI digest and SPDX document
+        env:
+          EXPECTED: ${{ needs.verify.outputs.digest }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y skopeo python3-jsonschema
+          cosign version
+          digest=$(skopeo inspect --raw oci:release:tested | skopeo manifest-digest /dev/stdin)
+          test "$digest" = "$EXPECTED"
+          test -s sbom.spdx.json
+          # SPDX 2.3.1
+          curl -fsSL --retry 3 -o spdx-schema.json \
+            https://raw.githubusercontent.com/spdx/spdx-spec/6f2cb47d13db19b12c23885573b22ef32ec1ada5/schemas/spdx-schema.json
+          /usr/bin/python3 - <<'PYTHON'
+          import json
+          from pathlib import Path
+          import jsonschema
+
+          document = json.loads(Path("sbom.spdx.json").read_text())
+          schema = json.loads(Path("spdx-schema.json").read_text())
+          jsonschema.validate(document, schema)
+          if document["spdxVersion"] != "SPDX-2.3" or not document.get("packages"):
+              raise SystemExit("Expected an SPDX 2.3 package inventory")
+          PYTHON
+          echo "Validated SPDX and scanned manifest $digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish, sign and attest the scanned manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EXPECTED: ${{ needs.verify.outputs.digest }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y skopeo
           image="ghcr.io/${GITHUB_REPOSITORY,,}/reference-api"
-          test "$(skopeo inspect --raw oci:release:tested | skopeo manifest-digest /dev/stdin)" = "$EXPECTED"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
           skopeo copy --preserve-digests oci:release:tested "docker://$image:$GITHUB_SHA"
@@ -155,3 +188,14 @@ jobs:
           echo "$image@$actual" >> "$GITHUB_STEP_SUMMARY"
           cosign sign --yes "$image@$actual"
           cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$image@$actual"
+  dry-run-publish:
+    needs: *release-gates
+    if: github.event_name == 'workflow_dispatch' && inputs.dry_run_publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - *download-image
+      - *install-cosign
+      - *verify-release
