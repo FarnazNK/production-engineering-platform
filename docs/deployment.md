@@ -25,3 +25,23 @@ bash scripts/load.sh
 ```
 
 Record staging evidence and submit a separate reviewed production promotion. Manually sync production only after approval. Generate representative traffic to the lab service to exercise candidate analysis on subsequent releases. Verify failed canary behavior before permitting production traffic. The first rollout establishes a baseline; it does not exercise the canary steps.
+
+## Verify before promotion
+
+On main pushes CI transfers the smoke-tested, Trivy-scanned OCI layout and its
+SPDX JSON to the publish job. Skopeo preserves the manifest digest and CI
+compares the GHCR manifest with the verify job output before keyless signing.
+Copy the immutable reference from a successful publish summary into IMAGE.
+With Cosign 3 and registry read access, require both checks to succeed.
+For a standalone service substitute its trusted repository in the identity.
+
+```bash
+set -euo pipefail
+identity=https://github.com/FarnazNK/production-engineering-platform/.github/workflows/ci.yml@refs/heads/main
+trust=(--certificate-identity "$identity" --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+cosign verify "${trust[@]}" "${IMAGE:?set IMAGE to image@sha256 digest}"
+cosign verify-attestation "${trust[@]}" --type spdxjson "$IMAGE" > verified.json
+jq -r '.payload' verified.json | base64 -d | jq '.predicate'
+```
+
+Review the verified package inventory before submitting the staging change.

@@ -1,0 +1,35 @@
+name: Verify service image
+description: Smoke-test and scan one OCI manifest
+outputs:
+  digest:
+    description: SHA256 of the scanned manifest
+    value: ${{ steps.build.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - id: build
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y skopeo
+        docker build --pull --build-arg VERSION="$GITHUB_SHA" -t factory-build .
+        docker save factory-build:latest -o "$RUNNER_TEMP/build.tar"
+        skopeo copy "docker-archive:$RUNNER_TEMP/build.tar" oci:release:tested
+        digest=$(skopeo inspect --raw oci:release:tested | skopeo manifest-digest /dev/stdin)
+        echo "digest=$digest" >> "$GITHUB_OUTPUT"
+        skopeo copy oci:release:tested "docker-archive:$RUNNER_TEMP/test.tar:factory-test:latest"
+        docker load -i "$RUNNER_TEMP/test.tar"
+        docker run -d --rm --read-only --name factory-test -p 127.0.0.1:8080:8080 factory-test
+        trap 'docker stop factory-test' EXIT
+        curl --retry 15 --retry-all-errors --retry-delay 1 --max-time 5 --fail http://127.0.0.1:8080/api/v1/ping
+    - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        input: release
+        format: table
+        exit-code: 1
+        severity: HIGH,CRITICAL
+        scanners: vuln,secret
+        cache: 'false'
+    - shell: bash
+      run: trivy image --input release --format spdx-json --output sbom.spdx.json
