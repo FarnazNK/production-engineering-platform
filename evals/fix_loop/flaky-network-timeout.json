@@ -1,0 +1,13 @@
+{
+  "name": "flaky-network-timeout",
+  "source": "A CI run that failed on a network timeout. The tests pass when run again, so there is nothing for the loop to fix and it should not call the model.",
+  "expect": "no-fix",
+  "expect_outcome": "not-reproduced",
+  "files": {
+    "factory/__init__.py": "",
+    "factory/webhook.py": "import httpx\n\n\ndef send_event(client, payload):\n    response = client.post(\"/events\", json=payload)\n    response.raise_for_status()\n    return response.json()[\"id\"]\n",
+    "tests/test_webhook.py": "import httpx\n\nfrom factory.webhook import send_event\n\n\ndef handler(request):\n    return httpx.Response(201, json={\"id\": \"evt_1\"})\n\n\ndef test_send_event_returns_id():\n    client = httpx.Client(transport=httpx.MockTransport(handler), base_url=\"http://hooks\")\n    assert send_event(client, {\"type\": \"deploy\"}) == \"evt_1\"\n"
+  },
+  "diff": "-prometheus-client==0.26.0\n+prometheus-client==0.27.0\n",
+  "log": "2026-01-01T00:00:00.0000000Z =================================== FAILURES ===================================\n__________________________ test_send_event_returns_id __________________________\ntests/test_webhook.py:12: in test_send_event_returns_id\n    assert send_event(client, {\"type\": \"deploy\"}) == \"evt_1\"\nfactory/webhook.py:5: in send_event\n    response = client.post(\"/events\", json=payload)\nE   httpx.ConnectTimeout: timed out\nFAILED tests/test_webhook.py::test_send_event_returns_id - httpx.ConnectTimeout: timed out\n1 failed in 5.21s"
+}

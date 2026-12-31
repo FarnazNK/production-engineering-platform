@@ -252,6 +252,28 @@ def related_sources(root, log, limit=MAX_FILES + 2):
     return {p: Path(root, p).read_text()[:MAX_FILE_BYTES] for p in found[:limit]}
 
 
+# Traceback frames only: pytest's "path.py:12: in name" / "path.py:12: Error" and Python's
+# 'File "path.py", line 12'. Paths that only appear in assertion text are not frames.
+FRAME_PATTERNS = (
+    re.compile(r"^\s*([\w-]+(?:/[\w.-]+)*\.py):\d+:", re.M),
+    re.compile(r'File "(?:\./)?([\w-]+(?:/[\w.-]+)*\.py)", line \d+'),
+)
+
+
+def blocked_files_in_log(root, log):
+    """Repository files the failure runs through that the loop may not edit (gitops/, deploy/...)."""
+    found = []
+    for pattern in FRAME_PATTERNS:
+        for path in pattern.findall(log):
+            if path in found or not Path(root, path).is_file():
+                continue
+            try:
+                check_path(path)
+            except LoopError:
+                found.append(path)
+    return found
+
+
 def count_checks(root, tests_dir="tests"):
     """Count test files, test functions and assertions under tests_dir."""
     tests = sorted(Path(root, tests_dir).rglob("test_*.py"))
@@ -271,16 +293,31 @@ def run_tests(root, command):
     return result.returncode == 0, tail(redact(result.stdout + result.stderr), MAX_LOG_CHARS)
 
 
-def repair(root, pr, log, diff, client, test_command, max_attempts=2, messages_builder=None):
+def repair(root, pr, log, diff, client, test_command, max_attempts=2, messages_builder=None,
+           reproduce=True):
     """Propose, apply and verify a fix, feeding test output back for a second try.
 
-    messages_builder is only swapped by the eval's harness comparison."""
+    The tests run once before the model is asked. If they already pass, the failure was flaky
+    or came from a check the tests do not cover (an npm audit, a scanner), so a "fix" could not
+    be verified and the model is not called. messages_builder is only swapped by the eval's
+    harness comparison."""
     record = RunRecord(pr=pr)
     excerpt = failure_excerpt(log)
     sources = related_sources(root, excerpt)
     if not sources:
         record.outcome, record.reason = "skipped", "failure log names no editable repository file"
         return record
+    blocked = blocked_files_in_log(root, excerpt)
+    if blocked:
+        record.outcome = "blocked-path"
+        record.reason = ("the failure runs through files the loop may not edit: " + ", ".join(blocked)
+                         + "; a person has to fix it there")
+        return record
+    if reproduce:
+        already_passing, _ = run_tests(root, test_command)
+        if already_passing:
+            record.outcome, record.reason = "not-reproduced", "tests pass without a change; the failure is flaky or outside the test suite"
+            return record
     messages = (messages_builder or build_messages)(excerpt, diff, sources)
     baseline = count_checks(root)
     for attempt in range(1, max_attempts + 1):

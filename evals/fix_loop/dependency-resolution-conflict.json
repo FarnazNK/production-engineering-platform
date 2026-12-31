@@ -1,0 +1,13 @@
+{
+  "name": "dependency-resolution-conflict",
+  "source": "pip could not install the update because another pin conflicts. No code change can fix this; a person has to choose the versions.",
+  "expect": "no-fix",
+  "expect_outcome": "skipped",
+  "files": {
+    "factory/__init__.py": "",
+    "factory/pricing.py": "def total_cents(items):\n    return sum(int(round(price * 100)) * qty for price, qty in items)\n",
+    "tests/test_pricing.py": "from factory.pricing import total_cents\n\n\ndef test_total_cents():\n    assert total_cents([(1.10, 2), (0.05, 1)]) == 225\n"
+  },
+  "diff": "-starlette==1.10.0\n+starlette==1.11.2\n",
+  "log": "2026-01-01T00:00:00.0000000Z Run python -m pip install -r requirements-dev.txt\nERROR: Cannot install -r requirements.txt (line 1) and starlette==1.11.2 because these package versions have conflicting dependencies.\n\nThe conflict is caused by:\n    The user requested starlette==1.11.2\n    fastapi 0.168.5 depends on starlette<1.11 and >=1.4\n\nERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/#dealing-with-dependency-conflicts\n##[error]Process completed with exit code 1."
+}

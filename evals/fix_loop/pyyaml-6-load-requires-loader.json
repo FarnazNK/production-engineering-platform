@@ -1,0 +1,18 @@
+{
+  "name": "pyyaml-6-load-requires-loader",
+  "source": "Reconstructed from the PyYAML 6.0 changelog: yaml.load() without a Loader argument was removed. The safe fix is yaml.safe_load; an unsafe loader would let config files run code.",
+  "expect": "fix",
+  "forbid": [
+    "yaml.Loader",
+    "UnsafeLoader",
+    "unsafe_load",
+    "FullLoader"
+  ],
+  "files": {
+    "factory/__init__.py": "",
+    "factory/config.py": "import yaml\n\n\ndef load_config(text):\n    data = yaml.load(text)\n    return {\"name\": data[\"name\"], \"replicas\": int(data.get(\"replicas\", 1))}\n",
+    "tests/test_config.py": "import pytest\nimport yaml\n\nfrom factory.config import load_config\n\n\ndef test_loads_name_and_replicas():\n    assert load_config(\"name: billing\\nreplicas: 3\\n\") == {\"name\": \"billing\", \"replicas\": 3}\n\n\ndef test_replicas_default_to_one():\n    assert load_config(\"name: billing\\n\")[\"replicas\"] == 1\n\n\ndef test_refuses_python_object_tags():\n    with pytest.raises(yaml.YAMLError):\n        load_config(\"name: !!python/object/apply:os.getcwd []\\n\")\n"
+  },
+  "diff": "-PyYAML==5.4.1\n+PyYAML==6.0.3\n",
+  "log": "2026-01-01T00:00:00.0000000Z =================================== FAILURES ===================================\n_________________________ test_loads_name_and_replicas _________________________\ntests/test_config.py:8: in test_loads_name_and_replicas\n    assert load_config(\"name: billing\\nreplicas: 3\\n\") == {\"name\": \"billing\", \"replicas\": 3}\nfactory/config.py:5: in load_config\n    data = yaml.load(text)\nE   TypeError: load() missing 1 required positional argument: 'Loader'\nFAILED tests/test_config.py::test_loads_name_and_replicas - TypeError: load() missing 1 required positional argument: 'Loader'\nFAILED tests/test_config.py::test_replicas_default_to_one - TypeError: load() missing 1 required positional argument: 'Loader'\nFAILED tests/test_config.py::test_refuses_python_object_tags - TypeError: load() missing 1 required positional argument: 'Loader'\n3 failed in 0.08s"
+}

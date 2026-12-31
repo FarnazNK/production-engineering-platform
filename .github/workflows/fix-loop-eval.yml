@@ -6,6 +6,10 @@ on:
         description: Comma-separated Gemini models for the model vs harness comparison (empty runs the normal eval)
         required: false
         default: ''
+      repeat:
+        description: Runs per case for the normal eval (keep small on the free tier)
+        required: false
+        default: '1'
   pull_request:
     paths:
       - agents/dependabot_fix*.py
@@ -35,9 +39,10 @@ jobs:
           FIX_LOOP_GEMINI_MODEL: ${{ vars.FIX_LOOP_GEMINI_MODEL }}
           FIX_LOOP_OPENROUTER_MODEL: ${{ vars.FIX_LOOP_OPENROUTER_MODEL }}
           COMPARE_MODELS: ${{ inputs.compare_models }}
+          REPEAT: ${{ inputs.repeat || '1' }}
         run: |
           set +e
-          python -m agents.dependabot_fix_eval --out "$RUNNER_TEMP/eval" --compare-models "$COMPARE_MODELS"
+          python -m agents.dependabot_fix_eval --out "$RUNNER_TEMP/eval" --compare-models "$COMPARE_MODELS" --repeat "$REPEAT"
           status=$?
           if [ -f "$RUNNER_TEMP/eval/summary.md" ]; then cat "$RUNNER_TEMP/eval/summary.md" >> "$GITHUB_STEP_SUMMARY"; fi
           exit $status

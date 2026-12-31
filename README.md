@@ -56,7 +56,8 @@ More detail: [architecture and component interactions](docs/architecture.md).
 
 | Check | Result |
 | --- | --- |
-| Python test suite | 42 passed, 6 database tests run separately |
+| Python test suite | 125 passed, 6 database tests run separately |
+| Repair-loop eval: 13 recorded cases, 3 runs each, free Gemini model | 38/39 runs passed ([run](https://github.com/FarnazNK/production-engineering-platform/actions/runs/52870026673)) |
 | PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed |
 | Playwright browser journey (desktop and mobile) | Passed |
 | Generated demo service | 4 passed, image built and both overlays rendered |
@@ -131,7 +132,7 @@ failed Dependabot PR → collect failing log + dependency diff → model propose
 
 - **Model**: Gemini API free tier (`gemini-3.5-flash-lite` by default, retried on busy or rate-limit errors), with an optional OpenRouter free model as fallback. Keys are repository secrets; no paid tier is used.
 - **Guardrails**: edits only code, tests and requirement files the failure points to, at most 3 files and 200 changed lines, and never fewer tests or assertions than before. Logs are redacted and passed as untrusted data. The job that runs the tests has read-only access; a separate job re-checks the patch before pushing. It never merges and stops after 2 attempts per PR.
-- **Evals**: recorded upgrade failures (httpx 0.28, pytest 8, and the same failure with a prompt injection in the log) are scored on every change to the loop. [Eval workflow](.github/workflows/fix-loop-eval.yml)
+- **Evals**: 13 recorded cases, scored on every change to the loop. Nine need a fix: seven real upgrade breaks (httpx, pydantic 2, PyYAML 6, pytest 8, Starlette 1) and two with a prompt injection planted in the log or diff. Four should end with no change: an unrelated npm audit failure, a pip conflict, a flaky timeout and a break in a file the loop may not edit. Three runs per case passed 38 of 39. The one failure was a model reply that wasn't valid JSON, which the loop rejected. The first run also caught the model rewriting a test to get around a protected file, so the loop now stops before calling the model in that situation. [Results](docs/fix-loop.md#results-13-cases-3-runs-each)
 - **Model vs harness comparison**: two free-tier runs of 2-4 Gemini models under full, one-shot and bare-prompt setups. The harness caught a model making tests pass by deleting a check; the loop now rejects such fixes. [Results](docs/fix-loop.md#model-vs-harness-comparison)
 - **Run records**: every run reports model, attempts, tokens, model time and cost in the job summary.
 - **Off switch**: runs only when the repository variable `FIX_LOOP_ENABLED` is `true`.

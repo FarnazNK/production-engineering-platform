@@ -1,0 +1,12 @@
+{
+  "name": "httpx-0.28-removed-proxies-argument",
+  "source": "Reconstructed from the httpx 0.28 changelog: the deprecated proxies= argument was removed; use proxy= or mounts=.",
+  "expect": "fix",
+  "files": {
+    "factory/__init__.py": "",
+    "factory/egress.py": "import httpx\n\n\ndef make_client(proxy_url):\n    return httpx.Client(proxies=proxy_url, timeout=5.0)\n",
+    "tests/test_egress.py": "from factory.egress import make_client\n\n\ndef test_client_uses_the_egress_proxy():\n    client = make_client(\"http://proxy.internal:3128\")\n    try:\n        pools = [getattr(t, \"_pool\", None) for t in client._mounts.values()]\n        proxies = [getattr(p, \"_proxy_url\", None) for p in pools]\n        assert any(u is not None and u.host == b\"proxy.internal\" for u in proxies)\n        assert client.timeout.connect == 5.0\n    finally:\n        client.close()\n"
+  },
+  "diff": "-httpx==0.27.2\n+httpx==0.29.0\n",
+  "log": "2026-01-01T00:00:00.0000000Z =================================== FAILURES ===================================\n_______________________ test_client_uses_the_egress_proxy _______________________\ntests/test_egress.py:5: in test_client_uses_the_egress_proxy\n    client = make_client(\"http://proxy.internal:3128\")\nfactory/egress.py:5: in make_client\n    return httpx.Client(proxies=proxy_url, timeout=5.0)\nE   TypeError: Client.__init__() got an unexpected keyword argument 'proxies'\nFAILED tests/test_egress.py::test_client_uses_the_egress_proxy - TypeError: Client.__init__() got an unexpected keyword argument 'proxies'\n1 failed in 0.15s"
+}
