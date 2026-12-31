@@ -252,6 +252,19 @@ def related_sources(root, log, limit=MAX_FILES + 2):
     return {p: Path(root, p).read_text()[:MAX_FILE_BYTES] for p in found[:limit]}
 
 
+def blocked_files_in_log(root, log):
+    """Repository files the failure runs through that the loop may not edit (gitops/, deploy/...)."""
+    found = []
+    for path in re.findall(r"(?<![\w/.-])([\w-]+(?:/[\w.-]+)*\.py)(?=[:\s\"']|$)", log, re.M):
+        if path in found or not Path(root, path).is_file():
+            continue
+        try:
+            check_path(path)
+        except LoopError:
+            found.append(path)
+    return found
+
+
 def count_checks(root, tests_dir="tests"):
     """Count test files, test functions and assertions under tests_dir."""
     tests = sorted(Path(root, tests_dir).rglob("test_*.py"))
@@ -284,6 +297,12 @@ def repair(root, pr, log, diff, client, test_command, max_attempts=2, messages_b
     sources = related_sources(root, excerpt)
     if not sources:
         record.outcome, record.reason = "skipped", "failure log names no editable repository file"
+        return record
+    blocked = blocked_files_in_log(root, excerpt)
+    if blocked:
+        record.outcome = "blocked-path"
+        record.reason = ("the failure runs through files the loop may not edit: " + ", ".join(blocked)
+                         + "; a person has to fix it there")
         return record
     if reproduce:
         already_passing, _ = run_tests(root, test_command)
