@@ -56,7 +56,7 @@ More detail: [architecture and component interactions](docs/architecture.md).
 
 | Check | Result |
 | --- | --- |
-| Python test suite | 124 passed, 6 database tests run separately |
+| Python test suite | 125 passed, 6 database tests run separately |
 | Repair-loop eval: 13 recorded cases, 3 runs each, free Gemini model | 38/39 runs passed ([run](https://github.com/FarnazNK/production-engineering-platform/actions/runs/52870026673)) |
 | PostgreSQL integration tests (incl. concurrent duplicate requests) | 6 passed |
 | Playwright browser journey (desktop and mobile) | Passed |
