@@ -141,6 +141,17 @@ def test_blocked_files_in_log_ignores_editable_and_site_packages(tmp_path):
     log = ("tests/test_render.py:5: in test_x\ngitops/render.py:5: in render\n"
            "/usr/lib/python3/site-packages/yaml/__init__.py:79: in load\n")
     assert loop.blocked_files_in_log(tmp_path, log) == ["gitops/render.py"]
+    assert loop.blocked_files_in_log(tmp_path, 'File "gitops/render.py", line 5, in render') == ["gitops/render.py"]
+
+
+def test_paths_in_assertion_text_are_not_frames(tmp_path):
+    for path in ("gitops/render.py", "factory/paths.py"):
+        Path(tmp_path, path).parent.mkdir(parents=True, exist_ok=True)
+        Path(tmp_path, path).write_text("")
+    log = ("factory/paths.py:3: in manifest_path\n"
+           "E       AssertionError: assert 'deploy/x.py' == 'gitops/render.py'\n"
+           "E         - gitops/render.py\n")
+    assert loop.blocked_files_in_log(tmp_path, log) == []
 
 
 def test_skipping_a_test_is_never_a_fix():

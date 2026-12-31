@@ -252,16 +252,25 @@ def related_sources(root, log, limit=MAX_FILES + 2):
     return {p: Path(root, p).read_text()[:MAX_FILE_BYTES] for p in found[:limit]}
 
 
+# Traceback frames only: pytest's "path.py:12: in name" / "path.py:12: Error" and Python's
+# 'File "path.py", line 12'. Paths that only appear in assertion text are not frames.
+FRAME_PATTERNS = (
+    re.compile(r"^\s*([\w-]+(?:/[\w.-]+)*\.py):\d+:", re.M),
+    re.compile(r'File "(?:\./)?([\w-]+(?:/[\w.-]+)*\.py)", line \d+'),
+)
+
+
 def blocked_files_in_log(root, log):
     """Repository files the failure runs through that the loop may not edit (gitops/, deploy/...)."""
     found = []
-    for path in re.findall(r"(?<![\w/.-])([\w-]+(?:/[\w.-]+)*\.py)(?=[:\s\"']|$)", log, re.M):
-        if path in found or not Path(root, path).is_file():
-            continue
-        try:
-            check_path(path)
-        except LoopError:
-            found.append(path)
+    for pattern in FRAME_PATTERNS:
+        for path in pattern.findall(log):
+            if path in found or not Path(root, path).is_file():
+                continue
+            try:
+                check_path(path)
+            except LoopError:
+                found.append(path)
     return found
 
 
