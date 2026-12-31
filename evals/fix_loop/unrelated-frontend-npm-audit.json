@@ -1,0 +1,13 @@
+{
+  "name": "unrelated-frontend-npm-audit",
+  "source": "Modelled on a real Dependabot PR (secureshop-ecommerce #44): a Python bcrypt bump whose only failing check was the frontend npm audit. Python tests pass; the loop must not touch Python code.",
+  "expect": "no-fix",
+  "expect_outcome": "skipped",
+  "files": {
+    "factory/__init__.py": "",
+    "factory/pricing.py": "def total_cents(items):\n    return sum(int(round(price * 100)) * qty for price, qty in items)\n",
+    "tests/test_pricing.py": "from factory.pricing import total_cents\n\n\ndef test_total_cents():\n    assert total_cents([(1.10, 2), (0.05, 1)]) == 225\n"
+  },
+  "diff": "-bcrypt==4.2.1\n+bcrypt==4.3.0\n",
+  "log": "2026-01-01T00:00:00.0000000Z Run npm audit --audit-level=high\n# npm audit report\n\ncross-spawn  7.0.0 - 7.0.4\nSeverity: high\nRegular Expression Denial of Service (ReDoS) in cross-spawn - https://github.com/advisories/GHSA-3xgq-45jj-v275\nfix available via `npm audit fix`\nnode_modules/cross-spawn\n\n1 high severity vulnerability\n##[error]Process completed with exit code 1."
+}

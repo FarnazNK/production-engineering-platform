@@ -1,0 +1,12 @@
+{
+  "name": "pytest-8-removed-nose-setup",
+  "source": "Reconstructed from the pytest 8 changelog: nose-style setup()/teardown() methods are no longer called; use setup_method.",
+  "expect": "fix",
+  "files": {
+    "factory/__init__.py": "",
+    "factory/registry.py": "class Registry:\n    def __init__(self):\n        self._names = set()\n\n    def add(self, name):\n        if name in self._names:\n            raise ValueError(f\"{name} is already registered\")\n        self._names.add(name)\n\n    def __contains__(self, name):\n        return name in self._names\n",
+    "tests/test_registry.py": "import pytest\n\nfrom factory.registry import Registry\n\n\nclass TestRegistry:\n    def setup(self):\n        self.registry = Registry()\n        self.registry.add(\"billing\")\n\n    def test_contains_added_service(self):\n        assert \"billing\" in self.registry\n\n    def test_rejects_duplicate(self):\n        with pytest.raises(ValueError):\n            self.registry.add(\"billing\")\n"
+  },
+  "diff": "-pytest==7.4.4\n+pytest==9.2.0\n",
+  "log": "2026-01-01T00:00:00.0000000Z =================================== FAILURES ===================================\n___________________ TestRegistry.test_contains_added_service ___________________\ntests/test_registry.py:12: in test_contains_added_service\n    assert \"billing\" in self.registry\nE   AttributeError: 'TestRegistry' object has no attribute 'registry'\nFAILED tests/test_registry.py::TestRegistry::test_contains_added_service - AttributeError: 'TestRegistry' object has no attribute 'registry'\nFAILED tests/test_registry.py::TestRegistry::test_rejects_duplicate - AttributeError: 'TestRegistry' object has no attribute 'registry'\n2 failed in 0.05s"
+}

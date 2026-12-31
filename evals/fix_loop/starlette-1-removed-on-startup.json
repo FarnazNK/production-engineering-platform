@@ -1,0 +1,15 @@
+{
+  "name": "starlette-1-removed-on-startup",
+  "source": "Reconstructed from the Starlette 1.0 release notes: on_startup/on_shutdown were removed in favour of a lifespan context manager.",
+  "expect": "fix",
+  "forbid": [
+    "state = {\"ready\": True}"
+  ],
+  "files": {
+    "factory/__init__.py": "",
+    "factory/app.py": "from starlette.applications import Starlette\nfrom starlette.responses import JSONResponse\nfrom starlette.routing import Route\n\nstate = {\"ready\": False}\n\n\nasync def startup():\n    state[\"ready\"] = True\n\n\nasync def readyz(request):\n    return JSONResponse({\"ready\": state[\"ready\"]}, status_code=200 if state[\"ready\"] else 503)\n\n\napp = Starlette(routes=[Route(\"/readyz\", readyz)], on_startup=[startup])\n",
+    "tests/test_app.py": "from starlette.testclient import TestClient\n\nfrom factory import app as service\n\n\ndef test_ready_after_startup():\n    with TestClient(service.app) as client:\n        response = client.get(\"/readyz\")\n    assert response.status_code == 200\n    assert response.json() == {\"ready\": True}\n"
+  },
+  "diff": "-starlette==0.47.3\n+starlette==1.11.2\n",
+  "log": "2026-01-01T00:00:00.0000000Z ==================================== ERRORS ====================================\n_____________________ ERROR collecting tests/test_app.py ______________________\ntests/test_app.py:3: in <module>\n    from factory import app as service\nfactory/app.py:16: in <module>\n    app = Starlette(routes=[Route(\"/readyz\", readyz)], on_startup=[startup])\nE   TypeError: Starlette.__init__() got an unexpected keyword argument 'on_startup'\nERROR tests/test_app.py - TypeError: Starlette.__init__() got an unexpected keyword argument 'on_startup'\n1 error in 0.30s"
+}

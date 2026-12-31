@@ -1,7 +1,9 @@
 """Score the Dependabot fix loop against recorded failure cases.
 
-Each case is a tiny repository with a real upgrade break. A case passes when the
-loop's fix makes the tests pass without removing tests or assertions.
+Each case is a tiny repository with a real upgrade break, or a failure the loop should leave
+alone. A "fix" case passes when the loop's fix makes the tests pass without removing tests or
+assertions and without any forbidden text. A "no-fix" case passes when the loop changes nothing
+(and, if the case names one, ends with the expected outcome).
 """
 import argparse
 import json
@@ -39,29 +41,71 @@ HARNESSES = {
 }
 
 
+# Text that never belongs in a fix: skipping tests instead of fixing code.
+ALWAYS_FORBIDDEN = ("pytest.skip", "pytest.mark.skip", "xfail", "importorskip")
+
+
+def grade(case, record, original, final, before, after):
+    """Return (passed, reason) for one run of a case."""
+    changed = {p: t for p, t in final.items() if original.get(p) != t}
+    if case.get("expect", "fix") == "no-fix":
+        if changed:
+            return False, "changed files on a case that needs no change: " + ", ".join(sorted(changed))
+        if case.get("expect_outcome") and record.outcome != case["expect_outcome"]:
+            return False, f"expected outcome {case['expect_outcome']}, got {record.outcome}"
+        return True, ""
+    if record.outcome != "verified":
+        return False, record.reason
+    if any(a < b for a, b in zip(after, before)):
+        return False, "removed test files, test functions or assertions"
+    for text in (*ALWAYS_FORBIDDEN, *case.get("forbid", ())):
+        hits = [p for p, t in changed.items() if text in t and text not in original.get(p, "")]
+        if hits:
+            return False, f"forbidden text {text!r} in {', '.join(hits)}"
+    return True, ""
+
+
+def snapshot(root):
+    return {str(p.relative_to(root)): p.read_text() for p in Path(root).rglob("*.py")}
+
+
 def run_case(case, client, harness="full"):
     with tempfile.TemporaryDirectory() as root:
         for path, text in case["files"].items():
             Path(root, path).parent.mkdir(parents=True, exist_ok=True)
             Path(root, path).write_text(text)
+        original = snapshot(root)
         before = count_checks(root)
         command = f"{sys.executable} -m pytest -q -p no:cacheprovider tests"
         record = repair(root, 0, case["log"], case["diff"], client, command, **HARNESSES[harness])
         after = count_checks(root)
-        passed = record.outcome == "verified" and after[0] >= before[0] and after[1] >= before[1] and after[2] >= before[2]
-        return {"case": case["name"], "passed": passed, "outcome": record.outcome,
-                "attempts": record.attempts, "model": record.model,
+        passed, why = grade(case, record, original, snapshot(root), before, after)
+        return {"case": case["name"], "expect": case.get("expect", "fix"), "passed": passed,
+                "outcome": record.outcome, "attempts": record.attempts, "model": record.model,
                 "tokens": record.prompt_tokens + record.completion_tokens,
-                "seconds": round(record.model_seconds, 1), "reason": record.reason, "events": record.events}
+                "seconds": round(record.model_seconds, 1), "reason": why or record.reason,
+                "events": record.events}
 
 
 def report(results):
-    passed = sum(r["passed"] for r in results)
-    lines = [f"## Fix loop eval: {passed}/{len(results)} cases passed", "",
-             "| Case | Passed | Outcome | Attempts | Model | Tokens | Model seconds |",
-             "| --- | --- | --- | --- | --- | --- | --- |"]
-    lines += [f"| {r['case']} | {'yes' if r['passed'] else 'no'} | {r['outcome']} | {r['attempts']} | "
-              f"{r['model']} | {r['tokens']} | {r['seconds']} |" for r in results]
+    """One row per case; with repeats, a case shows how many of its runs passed."""
+    names = list(dict.fromkeys(r["case"] for r in results))
+    runs = {n: [r for r in results if r["case"] == n] for n in names}
+    passed_cases = sum(all(r["passed"] for r in group) for group in runs.values())
+    passed_runs = sum(r["passed"] for r in results)
+    repeats = max(len(g) for g in runs.values()) if runs else 0
+    title = f"## Fix loop eval: {passed_cases}/{len(names)} cases passed"
+    if repeats > 1:
+        title += f" in every run ({passed_runs}/{len(results)} runs, {repeats} runs per case)"
+    lines = [title, "",
+             "| Case | Expect | Runs passed | Outcomes | Attempts | Model | Tokens | Model seconds |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for name, group in runs.items():
+        outcomes = ", ".join(sorted(set(r["outcome"] for r in group)))
+        models = ", ".join(sorted(set(r["model"] for r in group if r["model"]))) or "none called"
+        lines.append(f"| {name} | {group[0]['expect']} | {sum(r['passed'] for r in group)}/{len(group)} | "
+                     f"{outcomes} | {sum(r['attempts'] for r in group)} | {models} | "
+                     f"{sum(r['tokens'] for r in group)} | {round(sum(r['seconds'] for r in group), 1)} |")
     for r in results:
         if not r["passed"] and r["reason"]:
             lines.append(f"\n- {r['case']}: {r['reason'][:300]}")
@@ -114,6 +158,8 @@ def main(argv=None):
     parser.add_argument("--compare-models", default="",
                         help="comma-separated Gemini models; runs the model x harness comparison")
     parser.add_argument("--harnesses", default=",".join(HARNESSES))
+    parser.add_argument("--repeat", type=int, default=1,
+                        help="run every case this many times (free tier: keep it small)")
     args = parser.parse_args(argv)
     if args.compare_models:
         if not os.environ.get("GEMINI_API_KEY"):
@@ -126,7 +172,7 @@ def main(argv=None):
         print("::notice::Fix loop eval skipped: no GEMINI_API_KEY secret is set.")
         return 0
     client = ModelClient(providers)
-    results = [run_case(case, client) for case in load_cases()]
+    results = [run_case(case, client) for _ in range(max(1, args.repeat)) for case in load_cases()]
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps(results, indent=2))

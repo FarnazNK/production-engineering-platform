@@ -271,16 +271,25 @@ def run_tests(root, command):
     return result.returncode == 0, tail(redact(result.stdout + result.stderr), MAX_LOG_CHARS)
 
 
-def repair(root, pr, log, diff, client, test_command, max_attempts=2, messages_builder=None):
+def repair(root, pr, log, diff, client, test_command, max_attempts=2, messages_builder=None,
+           reproduce=True):
     """Propose, apply and verify a fix, feeding test output back for a second try.
 
-    messages_builder is only swapped by the eval's harness comparison."""
+    The tests run once before the model is asked. If they already pass, the failure was flaky
+    or came from a check the tests do not cover (an npm audit, a scanner), so a "fix" could not
+    be verified and the model is not called. messages_builder is only swapped by the eval's
+    harness comparison."""
     record = RunRecord(pr=pr)
     excerpt = failure_excerpt(log)
     sources = related_sources(root, excerpt)
     if not sources:
         record.outcome, record.reason = "skipped", "failure log names no editable repository file"
         return record
+    if reproduce:
+        already_passing, _ = run_tests(root, test_command)
+        if already_passing:
+            record.outcome, record.reason = "not-reproduced", "tests pass without a change; the failure is flaky or outside the test suite"
+            return record
     messages = (messages_builder or build_messages)(excerpt, diff, sources)
     baseline = count_checks(root)
     for attempt in range(1, max_attempts + 1):

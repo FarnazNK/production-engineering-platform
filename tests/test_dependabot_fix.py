@@ -193,6 +193,8 @@ def test_find_candidate_respects_failures_authors_and_attempt_limit():
 def test_eval_cases_fail_before_fix_and_harness_grades(tmp_path):
     for path in evals.CASES.glob("*.json"):
         case = json.loads(path.read_text())
+        if case.get("expect", "fix") != "fix":
+            continue  # no-fix cases are covered in test_fix_loop_cases.py
         root = materialize(tmp_path / case["name"], case)
         assert not loop.run_tests(root, TEST_CMD)[0], case["name"]
     case = load_case("httpx-0.28-removed-app-argument")
@@ -202,7 +204,7 @@ def test_eval_cases_fail_before_fix_and_harness_grades(tmp_path):
     cheat_reply = reply({"tests/test_client.py": test_file})
     cheat = evals.run_case(case, ScriptedModel(cheat_reply, cheat_reply))
     assert not cheat["passed"] and cheat["outcome"] == "unverified"
-    assert "1/2 cases passed" in evals.report([result, cheat])
+    assert "(1/2 runs, 2 runs per case)" in evals.report([result, cheat])
 
 
 class FakeResponse:
